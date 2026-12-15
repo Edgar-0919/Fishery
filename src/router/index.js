@@ -45,12 +45,6 @@ const routes = [
         component: () => import('@/views/AgentChat.vue'),
         meta: { title: 'AI 养殖助手' }
     },
-    {
-        path: '/settings',
-        name: 'Settings',
-        component: () => import('@/views/PlaceholderPage.vue'),
-        meta: { title: '设置' }
-    },
     { path: '/:pathMatch(.*)*', redirect: '/home' }
 ]
 

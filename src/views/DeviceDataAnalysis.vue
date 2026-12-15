@@ -1,59 +1,62 @@
 <template>
-    <div class="page-device">
-        <!-- ==================== 上半部分：三栏布局 ==================== -->
-        <div class="three-column-row-top">
-            <!-- 左栏：当前养殖环境数据 -->
-            <div class="card-wrapper left-col-top">
+    <div class="page-shell">
+        <header class="page-head">
+            <h1 class="page-title">数据分析</h1>
+            <div class="page-head-side">
+                <el-button :loading="historyLoading" :icon="Refresh" @click="loadHistory">刷新数据</el-button>
+            </div>
+        </header>
+
+        <!-- 概览三栏 -->
+        <div class="analysis-top">
+            <section class="card-wrapper env-card">
                 <div class="card-header-row">
-                    <span class="card-title">当前养殖环境数据</span>
-                    <span class="time-text">{{ dataStore.currentTime }}</span>
+                    <h2 class="card-title">当前环境</h2>
                 </div>
+
                 <div class="env-list">
                     <div v-for="item in envItems" :key="item.label" class="env-row">
-                        <span class="metric-label">{{ item.label }}</span>
-                        <span class="env-value">{{ formatValue(item.value, item.unit) }}</span>
+                        <span class="env-label">{{ item.label }}</span>
+                        <span class="env-value">
+                            {{ item.display }}<em>{{ item.unit }}</em>
+                        </span>
                     </div>
                 </div>
-                <p class="gray-tip device-tip">
-                    设备联动提示：{{ dataStore.deviceTip }}
-                </p>
-            </div>
+            </section>
 
-            <!-- 中栏：设备状态概览 -->
-            <div class="card-wrapper mid-col-top">
+            <section class="card-wrapper device-card">
                 <div class="card-header-row">
-                    <span class="card-title">设备状态</span>
-                    <span class="gray-tip">共 {{ devices.length }} 台 · 全部养殖池</span>
+                    <h2 class="card-title">设备状态</h2>
                 </div>
 
-                <div class="device-status-row">
-                    <div class="status-chip running">
+                <div class="status-row">
+                    <div class="status-chip is-running">
                         <span class="chip-value">{{ statusCount.running }}</span>
                         <span class="chip-label">运行中</span>
                     </div>
-                    <div class="status-chip online">
+                    <div class="status-chip is-online">
                         <span class="chip-value">{{ statusCount.online }}</span>
                         <span class="chip-label">在线</span>
                     </div>
-                    <div class="status-chip offline">
+                    <div class="status-chip is-offline">
                         <span class="chip-value">{{ statusCount.offline }}</span>
                         <span class="chip-label">离线</span>
                     </div>
                 </div>
 
-                <el-table :data="devices" size="small" max-height="220" empty-text="暂无设备">
+                <el-table :data="devices" size="small" max-height="212" empty-text="暂无设备">
                     <el-table-column label="设备" min-width="120">
                         <template #default="{ row }">
                             {{ row.device_name || row.device_identifier }}
                         </template>
                     </el-table-column>
-                    <el-table-column label="养殖池" width="90">
+                    <el-table-column label="养殖池" width="86">
                         <template #default="{ row }">{{ row.pond_id || '--' }}</template>
                     </el-table-column>
                     <el-table-column label="类型" width="80">
                         <template #default="{ row }">{{ deviceTypeLabel(row.device_type) }}</template>
                     </el-table-column>
-                    <el-table-column label="状态" width="90">
+                    <el-table-column label="状态" width="86">
                         <template #default="{ row }">
                             <el-tag :type="deviceStatusType(row.status)" size="small">
                                 {{ deviceStatusLabel(row.status) }}
@@ -61,47 +64,55 @@
                         </template>
                     </el-table-column>
                 </el-table>
-            </div>
+            </section>
 
-            <!-- 右栏：实时监控 -->
-            <div class="card-wrapper right-col-top">
+            <section class="card-wrapper monitor-card">
                 <div class="card-header-row">
-                    <span class="card-title">实时监控</span>
-                    <span class="pool-tag">养殖池编号：{{ dataStore.poolId }}</span>
+                    <h2 class="card-title">实时画面</h2>
                 </div>
-                <div class="monitor-placeholder-sm">
-                    <img class="monitor-img-sm" src="../static/ai俯拍鱼.png" alt="实时监控画面" />
-                    <div class="monitor-empty-sm">
-                        <el-icon size="36px" color="#c0c4cc"><VideoCamera /></el-icon>
-                        <span class="gray-tip">监控画面占位</span>
+
+                <div class="monitor-frame">
+                    <img
+                        v-if="!monitorError"
+                        class="monitor-img"
+                        src="../static/ai俯拍鱼.png"
+                        alt="养殖池实时画面"
+                        @error="monitorError = true"
+                    />
+                    <div v-else class="monitor-empty">
+                        <el-icon size="28"><VideoCamera /></el-icon>
+                        <span class="gray-tip">监控画面未接入</span>
                     </div>
+                    <div class="monitor-shade"></div>
+                    <div class="monitor-live"><i class="live-dot"></i>LIVE</div>
                 </div>
-            </div>
+            </section>
         </div>
 
-        <!-- ==================== 下半部分：两栏布局 ==================== -->
-        <div class="two-column-row-bottom">
-            <!-- 左栏：多指标历史趋势 -->
-            <div class="card-wrapper left-col-bottom">
+        <!-- 趋势与统计 -->
+        <div class="analysis-bottom">
+            <section class="card-wrapper trend-card">
                 <div class="card-header-row">
-                    <span class="card-title">历史趋势对比</span>
+                    <h2 class="card-title">历史趋势对比</h2>
+
                     <div class="analysis-controls">
-                        <el-select
-                            v-model="rangeHours"
-                            size="small"
-                            style="width: 110px;"
-                            @change="loadHistory"
-                        >
-                            <el-option label="近 1 小时" :value="1" />
-                            <el-option label="近 6 小时" :value="6" />
-                            <el-option label="近 24 小时" :value="24" />
-                        </el-select>
+                        <div class="range-switch">
+                            <button
+                                v-for="option in RANGE_OPTIONS"
+                                :key="option.value"
+                                type="button"
+                                :class="['range-btn', { active: rangeHours === option.value }]"
+                                @click="setRange(option.value)"
+                            >
+                                {{ option.label }}
+                            </button>
+                        </div>
                         <el-select
                             v-model="selectedMetrics"
                             multiple
                             collapse-tags
                             size="small"
-                            style="width: 220px;"
+                            style="width: 210px;"
                             placeholder="选择指标"
                             @change="loadHistory"
                         >
@@ -116,17 +127,20 @@
                     </div>
                 </div>
 
-                <p v-if="historyError" class="gray-tip" style="margin-bottom: 8px;">
-                    {{ historyError }}
-                </p>
-                <div ref="historyChartRef" class="chart-box-history"></div>
-            </div>
+                <p v-if="historyError" class="chart-hint">{{ historyError }}</p>
 
-            <!-- 右栏：指标统计摘要 -->
-            <div class="card-wrapper right-col-bottom">
+                <div class="chart-wrap">
+                    <div ref="historyChartRef" class="chart-box-history"></div>
+                    <div v-if="!historyLoading && historyRows.length === 0" class="chart-empty">
+                        <el-icon size="26"><DataLine /></el-icon>
+                        <span>所选时间范围内没有数据</span>
+                    </div>
+                </div>
+            </section>
+
+            <section class="card-wrapper stats-card">
                 <div class="card-header-row">
-                    <span class="card-title">指标统计</span>
-                    <span class="gray-tip">{{ rangeLabel }} · {{ historyRows.length }} 个采样点</span>
+                    <h2 class="card-title">指标统计</h2>
                 </div>
 
                 <el-table
@@ -136,31 +150,31 @@
                     empty-text="暂无历史数据"
                     max-height="420"
                 >
-                    <el-table-column label="指标" min-width="120">
+                    <el-table-column label="指标" min-width="110">
                         <template #default="{ row }">
-                            <span class="alert-name">{{ row.label }}</span>
+                            <span class="metric-name">{{ row.label }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="均值" width="100">
+                    <el-table-column label="均值" width="86">
                         <template #default="{ row }">
-                            <span class="mono">{{ formatNumber(row.avg) }}</span>
+                            <span class="mono">{{ formatNumber(row.avg, { fixed: true }) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="最小" width="100">
+                    <el-table-column label="最小" width="86">
                         <template #default="{ row }">
-                            <span class="mono">{{ formatNumber(row.min) }}</span>
+                            <span class="mono">{{ formatNumber(row.min, { fixed: true }) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="最大" width="100">
+                    <el-table-column label="最大" width="86">
                         <template #default="{ row }">
-                            <span class="mono">{{ formatNumber(row.max) }}</span>
+                            <span class="mono">{{ formatNumber(row.max, { fixed: true }) }}</span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="单位" width="80">
+                    <el-table-column label="单位" width="70">
                         <template #default="{ row }">{{ row.unit || '--' }}</template>
                     </el-table-column>
                 </el-table>
-            </div>
+            </section>
         </div>
     </div>
 </template>
@@ -168,7 +182,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
-import { VideoCamera } from '@element-plus/icons-vue'
+import { DataLine, Refresh, VideoCamera } from '@element-plus/icons-vue'
 import { dataStore } from '@/stores/dataStore'
 import {
     deviceStore,
@@ -182,19 +196,24 @@ import {
     fetchLatestEnvData,
     fetchHistoryData
 } from '@/services/api'
+import {
+    buildHistoryTrend,
+    baseChartOption,
+    CHART_PALETTE,
+    formatFullTime
+} from '@/utils/chart'
+import { ENV_METRICS, METRIC_OPTIONS } from '@/utils/metrics'
+import { formatNumber, formatDateTime } from '@/utils/format'
 
-const METRIC_OPTIONS = [
-    { label: '水温', field: 'temperature', unit: '℃' },
-    { label: '溶解氧', field: 'dissolved_oxygen', unit: 'mg/L' },
-    { label: 'pH 值', field: 'ph_value', unit: '' },
-    { label: '氨氮', field: 'ammonia_nitrogen', unit: 'mg/L' },
-    { label: '亚硝酸盐', field: 'nitrite', unit: 'mg/L' },
-    { label: '浊度', field: 'ts_value', unit: 'NTU' },
-    { label: '水位', field: 'water_level', unit: 'm' }
+const RANGE_OPTIONS = [
+    { label: '1 小时', value: 1 },
+    { label: '6 小时', value: 6 },
+    { label: '24 小时', value: 24 }
 ]
 
 const historyChartRef = ref(null)
 let historyChart = null
+const monitorError = ref(false)
 
 // 与设备控制页共用同一份全量设备状态，避免两页统计口径不一致
 const devices = computed(() => deviceStore.devices)
@@ -206,17 +225,14 @@ const historyError = ref('')
 const rangeHours = ref(6)
 const selectedMetrics = ref(['temperature', 'dissolved_oxygen', 'ph_value'])
 
-const envItems = computed(() => [
-    { label: '水温', value: dataStore.envData.waterTemp, unit: '℃' },
-    { label: '溶解氧', value: dataStore.envData.dissolvedOxygen, unit: 'mg/L' },
-    { label: 'pH 值', value: dataStore.envData.ph, unit: '' },
-    { label: '氨氮', value: dataStore.envData.ammoniaNitrogen, unit: 'mg/L' },
-    { label: '亚硝酸盐', value: dataStore.envData.nitrite, unit: 'mg/L' },
-    { label: '浊度', value: dataStore.envData.turbidity, unit: 'NTU' },
-    { label: '水位', value: dataStore.envData.waterLevel, unit: 'm' }
-])
-
-const rangeLabel = computed(() => `近 ${rangeHours.value} 小时`)
+const envItems = computed(() => ENV_METRICS.map(item => {
+    const value = dataStore.envData[item.key]
+    return {
+        ...item,
+        value,
+        display: formatNumber(value, { fixed: true })
+    }
+}))
 
 const statsRows = computed(() => {
     return selectedMetrics.value.map(field => {
@@ -240,27 +256,6 @@ const statsRows = computed(() => {
     })
 })
 
-function formatValue(value, unit = '') {
-    if (value === null || value === undefined || Number.isNaN(Number(value))) return '--'
-    return `${Number(value).toFixed(2)}${unit}`
-}
-
-function formatNumber(value) {
-    if (value === null || value === undefined || Number.isNaN(Number(value))) return '--'
-    return Number(value).toFixed(2)
-}
-
-function formatDateTime(date) {
-    const pad = n => String(n).padStart(2, '0')
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
-        `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
-
-function normalizeTime(value) {
-    if (!value) return ''
-    return String(value).replace('T', ' ').slice(0, 19)
-}
-
 async function syncEnvData() {
     const res = await fetchLatestEnvData(dataStore.poolId)
     if (res.success && res.data) {
@@ -275,6 +270,12 @@ async function syncEnvData() {
         })
         dataStore.currentTime = res.data.currentTime || dataStore.currentTime
     }
+}
+
+function setRange(value) {
+    if (rangeHours.value === value) return
+    rangeHours.value = value
+    loadHistory()
 }
 
 async function loadHistory() {
@@ -318,47 +319,82 @@ function renderHistoryChart() {
         return
     }
 
-    const xAxis = historyRows.value.map(row => normalizeTime(row.ts).slice(11, 19))
-    const palette = ['#409EFF', '#67C23A', '#E6A23C', '#F56C6C', '#909399', '#9B59B6', '#1ABC9C']
+    // 固定 20 个时间点：窗口内等距抽样，数据不足时左侧补空位
+    const trend = buildHistoryTrend(historyRows.value)
+    const base = baseChartOption()
 
     const series = selectedMetrics.value.map((field, index) => {
         const meta = METRIC_OPTIONS.find(item => item.field === field) || { label: field }
+        const color = CHART_PALETTE[index % CHART_PALETTE.length]
         return {
             name: meta.label,
             type: 'line',
-            smooth: true,
-            showSymbol: false,
-            data: historyRows.value.map(row => {
+            smooth: 0.35,
+            symbol: 'circle',
+            symbolSize: 6,
+            showSymbol: true,
+            connectNulls: false,
+            data: trend.rows.map(row => {
+                if (row.__pad) return null
                 const val = row[field]
                 return val === null || val === undefined ? null : Number(val)
             }),
-            lineStyle: { width: 2, color: palette[index % palette.length] },
-            itemStyle: { color: palette[index % palette.length] }
+            lineStyle: { width: 2.2, color },
+            itemStyle: { color, borderColor: '#ffffff', borderWidth: 1.5 },
+            emphasis: { focus: 'series', scale: 1.3 }
         }
     })
 
     historyChart.setOption({
-        tooltip: { trigger: 'axis' },
+        ...base,
+        tooltip: {
+            ...base.tooltip,
+            axisPointer: { type: 'line', lineStyle: { color: 'rgba(15, 138, 124, 0.28)' } },
+            formatter: params => {
+                if (!params?.length) return ''
+                const index = params[0].dataIndex
+                const time = trend.fullTimes[index] || params[0].axisValue
+                const rows = params.map(item => {
+                    const value = item.value === null || item.value === undefined
+                        ? '--'
+                        : Number(item.value).toFixed(2)
+                    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:4px;">` +
+                        `<span style="color:#546762;font-size:12px;">${item.marker}${item.seriesName}</span>` +
+                        `<strong style="font-size:12px;color:#132521;">${value}</strong></div>`
+                }).join('')
+                return `<div style="font-size:11px;color:#64756f;">${time}</div>${rows}`
+            }
+        },
         legend: {
-            data: selectedMetrics.value.map(field =>
-                (METRIC_OPTIONS.find(item => item.field === field) || { label: field }).label
-            ),
+            type: 'scroll',
             bottom: 0,
-            textStyle: { fontSize: 12, color: '#606266' }
+            itemWidth: 8,
+            itemHeight: 8,
+            itemGap: 18,
+            icon: 'circle',
+            textStyle: { fontSize: 11.5, color: '#546762' }
         },
-        grid: { left: '4%', right: '4%', top: '8%', bottom: '16%', containLabel: true },
+        grid: { left: 12, right: 20, top: 24, bottom: 42, containLabel: true },
         xAxis: {
-            type: 'category',
-            data: xAxis,
-            boundaryGap: false,
-            axisLabel: { color: '#606266', fontSize: 10, rotate: 30 }
+            ...base.xAxis,
+            data: trend.labels,
+            axisLabel: { ...base.xAxis.axisLabel, interval: 1 }
         },
-        yAxis: {
-            type: 'value',
-            axisLabel: { color: '#606266', fontSize: 10 },
-            splitLine: { lineStyle: { color: '#e8e8e8', type: 'dashed' } }
-        },
-        series
+        series,
+        // 20 个数据点下减少横轴标签密度，窄屏进一步隔点显示
+        media: [{
+            query: { maxWidth: 640 },
+            option: {
+                xAxis: {
+                    axisLabel: { interval: 3, rotate: 40, fontSize: 9, color: '#64756f' }
+                },
+                legend: {
+                    itemGap: 10,
+                    textStyle: { fontSize: 10 }
+                },
+                grid: { left: 4, right: 8, top: 20, bottom: 38, containLabel: true }
+            }
+        }]
     }, true)
 }
 
@@ -366,7 +402,6 @@ function handleResize() {
     historyChart?.resize()
 }
 
-// ---------- 生命周期 ----------
 let envTimer = null
 let dataTimer = null
 
@@ -396,47 +431,260 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.page-device { width: 96%; max-width: 1920px; margin: 0 auto; padding-bottom: 40px; }
-.three-column-row-top { display: flex; gap: 20px; min-height: 300px; margin-bottom: 20px; }
-.left-col-top { width: 30%; flex-shrink: 0; display: flex; flex-direction: column; }
-.mid-col-top { width: 40%; flex-shrink: 0; display: flex; flex-direction: column; }
-.right-col-top { width: 29%; flex-shrink: 0; display: flex; flex-direction: column; }
-.card-header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; }
-.time-text { font-size: 16px; font-weight: 600; color: #409EFF; }
-.pool-tag { font-size: 13px; color: #909399; white-space: nowrap; }
+.analysis-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 18px;
+    margin-bottom: 18px;
+}
 
-.env-list { flex: 1; display: flex; flex-direction: column; gap: 8px; }
-.env-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: #f0f7fc; border-radius: 6px; }
-.env-value { font-weight: 700; font-size: 16px; color: #303133; }
-.device-tip { margin-top: 14px; text-align: left; }
+.env-card,
+.device-card,
+.monitor-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 340px;
+}
 
-.device-status-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
-.status-chip { display: flex; flex-direction: column; align-items: center; padding: 10px; border-radius: 8px; background: #f5f7fa; }
-.status-chip.running { background: #f0f9eb; }
-.status-chip.online { background: #ecf5ff; }
-.status-chip.offline { background: #f4f4f5; }
-.chip-value { font-size: 22px; font-weight: 700; color: #303133; }
-.chip-label { font-size: 12px; color: #909399; }
+/* 环境数据 */
+.env-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.env-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid transparent;
+    transition: border-color 0.2s ease;
+}
+.env-row:hover {
+    border-color: var(--line);
+}
+.env-label {
+    color: var(--text-2);
+    font-size: 12px;
+}
+.env-value {
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.env-value em {
+    margin-left: 3px;
+    font-style: normal;
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--text-3);
+}
+/* 设备状态 */
+.status-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.status-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 10px 6px;
+    border-radius: 11px;
+}
+.status-chip.is-running { background: #eaf6f0; }
+.status-chip.is-online { background: var(--accent-soft); }
+.status-chip.is-offline { background: var(--surface-3); }
+.chip-value {
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+}
+.chip-label {
+    font-size: 10.5px;
+    color: var(--text-3);
+}
 
-.monitor-placeholder-sm { width: 100%; height: 200px; border-radius: 8px; overflow: hidden; position: relative; background: #eef5f9; display: flex; align-items: center; justify-content: center; flex: 1; }
-.monitor-img-sm { width: 100%; height: 100%; object-fit: cover; display: none; }
-.monitor-img-sm[src]:not([src=""]) { display: block; }
-.monitor-empty-sm { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.monitor-img-sm[src]:not([src=""]) ~ .monitor-empty-sm { display: none; }
+/* 监控 */
+.monitor-frame {
+    position: relative;
+    flex: 1;
+    min-height: 210px;
+    border-radius: 13px;
+    overflow: hidden;
+    background: #dbe6e2;
+}
+.monitor-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.monitor-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: #eef5f2;
+    color: var(--text-3);
+}
+.monitor-shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(6, 28, 24, 0.24), transparent 34%, rgba(6, 28, 24, 0.62));
+    pointer-events: none;
+}
+.monitor-live {
+    position: absolute;
+    top: 11px;
+    left: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 23px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(10, 31, 27, 0.6);
+    color: #ffffff;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    backdrop-filter: blur(6px);
+}
+.live-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #ff6b5e;
+    box-shadow: 0 0 0 3px rgba(255, 107, 94, 0.2);
+}
 
-.two-column-row-bottom { display: flex; gap: 20px; min-height: 460px; }
-.left-col-bottom { width: 58%; flex-shrink: 0; display: flex; flex-direction: column; }
-.right-col-bottom { width: 42%; flex-shrink: 0; display: flex; flex-direction: column; }
-.analysis-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chart-box-history { width: 100%; flex: 1; min-height: 380px; }
-.alert-name { font-weight: 600; color: #303133; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+/* 趋势与统计 */
+.analysis-bottom {
+    display: grid;
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+    gap: 18px;
+}
+.trend-card,
+.stats-card {
+    min-width: 0;
+}
+.analysis-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.range-switch {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--surface-3);
+}
+.range-btn {
+    height: 26px;
+    padding: 0 11px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+.range-btn:hover {
+    color: var(--accent-strong);
+}
+.range-btn.active {
+    background: #ffffff;
+    color: var(--accent-strong);
+    box-shadow: 0 2px 8px -4px rgba(8, 36, 32, 0.3);
+}
+.chart-hint {
+    margin: -6px 0 8px;
+    color: var(--warning);
+    font-size: 12px;
+}
+.chart-wrap {
+    position: relative;
+}
+.chart-box-history {
+    width: 100%;
+    height: 390px;
+}
+.chart-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text-3);
+    font-size: 12px;
+    pointer-events: none;
+}
+.metric-name {
+    font-weight: 650;
+    color: var(--text);
+}
 
-@media (max-width: 1400px) {
-    .three-column-row-top { flex-wrap: wrap; }
-    .left-col-top, .mid-col-top, .right-col-top { width: 100%; min-width: 0; }
-    .two-column-row-bottom { flex-wrap: wrap; }
-    .left-col-bottom, .right-col-bottom { width: 100%; }
-    .monitor-placeholder-sm { height: 180px; }
+@media (max-width: 1280px) {
+    .analysis-top {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    }
+    .monitor-card {
+        grid-column: 1 / -1;
+        min-height: 240px;
+    }
+    .monitor-frame {
+        min-height: 230px;
+        max-height: 300px;
+    }
+    .analysis-bottom {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 900px) {
+    .analysis-top {
+        grid-template-columns: 1fr;
+    }
+    .monitor-card {
+        grid-column: auto;
+    }
+    .chart-box-history {
+        height: 320px;
+    }
+    .analysis-controls {
+        width: 100%;
+    }
+}
+
+@media (max-width: 560px) {
+    .chart-box-history {
+        height: 280px;
+    }
+    .range-switch {
+        flex: 1;
+        justify-content: space-between;
+    }
+    .range-btn {
+        flex: 1;
+    }
 }
 </style>

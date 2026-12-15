@@ -1,170 +1,233 @@
 <template>
-    <div class="agent-chat-page">
-        <!-- 左栏：对话区 -->
-        <div class="card-wrapper chat-panel">
-            <div class="card-header-row">
-                <span class="card-title">AI 养殖助手</span>
-                <el-tag size="small" type="success">知识库增强</el-tag>
-            </div>
-
-            <!-- 消息列表 -->
-            <div ref="messageList" class="message-list">
-                <!-- 空状态欢迎语 -->
-                <div v-if="messages.length === 0" class="welcome-tip">
-                    <el-icon size="40px" color="#c0c4cc"><ChatDotRound /></el-icon>
-                    <p>你好，我是鳜鱼养殖 AI 助手。可以问我水质管理、病害防治、投喂等问题。</p>
+    <div class="page-shell">
+        <div class="chat-layout">
+            <!-- 左栏：历史会话与快捷提问 -->
+            <aside class="card-wrapper session-panel">
+                <div class="session-head">
+                    <h2 class="card-title">历史会话</h2>
+                    <el-button
+                        class="new-session-btn"
+                        type="primary"
+                        size="small"
+                        :icon="Plus"
+                        :disabled="sending"
+                        @click="handleNewSession"
+                    >
+                        新建会话
+                    </el-button>
                 </div>
 
-                <!-- 消息气泡 -->
-                <div v-for="(msg, index) in messages" :key="index" class="message-row"
-                    :class="msg.role === 'user' ? 'row-user' : 'row-assistant'">
-                    <div class="bubble" :class="msg.role === 'user' ? 'bubble-user' : 'bubble-assistant'">
-                        <!-- 用户消息纯文本 -->
-                        <div v-if="msg.role === 'user'" class="msg-text">{{ msg.content }}</div>
-
-                        <!-- AI 回复：Markdown 正文 + 参考来源 -->
-                        <template v-else>
-                            <MarkdownContent
-                                class="msg-reply"
-                                :content="msg.content"
-                                :streaming="msg.streaming"
-                            />
-
-                            <!-- 回答依据 -->
-                            <el-collapse v-if="msg.sources && msg.sources.length > 0" class="source-collapse">
-                                <el-collapse-item :name="index">
-                                    <template #title>
-                                        <span class="source-title">
-                                            <el-icon size="14px"><Document /></el-icon>
-                                            回答依据（{{ msg.sources.length }}）
-                                        </span>
-                                    </template>
-                                    <p class="source-hint">
-                                        以下为系统检索到的养殖知识片段，回答由模型结合这些资料生成；编号与回答中的 [来源N] 对应。
-                                    </p>
-                                    <div v-for="(src, sIdx) in msg.sources" :key="sIdx" class="source-item">
-                                        <div class="source-summary">
-                                            <div class="source-path">
-                                                <span class="source-index">来源 {{ sIdx + 1 }}</span>
-                                                <el-tag size="small" type="info">{{ categoryLabel(src) }}</el-tag>
-                                                <span class="source-name">{{ knowledgeTitle(src) }}</span>
-                                            </div>
-                                            <el-button
-                                                v-if="src.content"
-                                                link
-                                                type="primary"
-                                                size="small"
-                                                @click="toggleSourceContent(msg, sIdx)"
-                                            >
-                                                {{ src._open ? '收起原文' : '查看原文' }}
-                                            </el-button>
-                                        </div>
-
-                                        <div v-if="src.content && src._open" class="source-content">
-                                            <div class="source-content-title">{{ knowledgeTitle(src) }}</div>
-                                            <pre class="source-content-text">{{ src.content }}</pre>
-                                        </div>
-
-                                    </div>
-                                </el-collapse-item>
-                            </el-collapse>
-
-                            <!-- 加载中提示 -->
-                            <div v-if="msg.loading" class="typing-tip">
-                                <el-icon class="is-loading"><Loading /></el-icon>
-                                <span>正在检索知识库并生成回答...</span>
-                            </div>
-                        </template>
+                <div v-if="sessions.length === 0" class="session-empty">
+                    <el-icon size="18"><ChatDotRound /></el-icon>
+                    <span>暂无历史会话</span>
+                </div>
+                <div v-else class="session-list">
+                    <div
+                        v-for="s in sessions"
+                        :key="s.session_id"
+                        class="session-item"
+                        :class="{ 'is-active': s.session_id === currentSessionId }"
+                        @click="switchSession(s.session_id)"
+                    >
+                        <span class="session-title" :title="s.title || '新会话'">
+                            {{ s.title || '新会话' }}
+                        </span>
+                        <el-button
+                            class="session-del"
+                            text
+                            size="small"
+                            :icon="Delete"
+                            aria-label="删除会话"
+                            @click.stop="handleDeleteSession(s)"
+                        />
                     </div>
                 </div>
-            </div>
 
-            <!-- 输入区 -->
-            <div class="input-area">
-                <el-input
-                    v-model="inputText"
-                    type="textarea"
-                    :rows="2"
-                    resize="none"
-                    placeholder="请输入养殖相关问题，例如：溶解氧偏低怎么办？"
-                    @keydown.enter.prevent="handleSend"
-                />
-                <div class="input-actions">
-                    <el-button v-if="sending" plain @click="stopGeneration">
-                        停止生成
-                    </el-button>
+                <div class="panel-block">
+                    <h3 class="panel-title">快捷提问</h3>
+                    <div class="quick-list">
+                        <button
+                            v-for="q in quickQuestions"
+                            :key="q"
+                            type="button"
+                            class="quick-btn"
+                            :disabled="sending"
+                            @click="askQuick(q)"
+                        >
+                            <span>{{ q }}</span>
+                            <el-icon size="12"><ArrowRight /></el-icon>
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- 右栏：对话区 -->
+            <section class="card-wrapper chat-panel">
+                <div class="chat-header">
+                    <div class="bot-id">
+                        <span class="bot-avatar">
+                            <el-icon size="18"><MagicStick /></el-icon>
+                        </span>
+                        <h2 class="card-title">鳜鱼养殖助手</h2>
+                    </div>
                     <el-button
+                        class="header-new-btn"
                         type="primary"
-                        :loading="sending"
-                        :disabled="!inputText.trim()"
-                        @click="handleSend"
+                        size="small"
+                        :icon="Plus"
+                        :disabled="sending"
+                        @click="handleNewSession"
                     >
-                        发送
+                        新建
                     </el-button>
                 </div>
-            </div>
-        </div>
 
-        <!-- 右栏：历史会话 + 快捷问题 + 功能说明 -->
-        <div class="card-wrapper side-panel">
-            <div class="card-header-row">
-                <span class="card-title">历史会话</span>
-                <el-button size="small" type="primary" text :disabled="sending" @click="handleNewSession">
-                    新建会话
-                </el-button>
-            </div>
-            <div v-if="sessions.length === 0" class="session-empty">暂无历史会话</div>
-            <div v-else class="session-list">
-                <div
-                    v-for="s in sessions"
-                    :key="s.session_id"
-                    class="session-item"
-                    :class="{ 'is-active': s.session_id === currentSessionId }"
-                    @click="switchSession(s.session_id)"
-                >
-                    <span class="session-title" :title="s.title || '新会话'">
-                        {{ s.title || '新会话' }}
-                    </span>
-                    <el-button class="session-del" text size="small" @click.stop="handleDeleteSession(s)">
-                        <el-icon><Delete /></el-icon>
-                    </el-button>
+                <!-- 消息列表 -->
+                <div ref="messageList" class="message-list">
+                    <!-- 空状态 -->
+                    <div v-if="messages.length === 0" class="chat-welcome">
+                        <span class="welcome-mark">
+                            <el-icon size="30"><ChatDotRound /></el-icon>
+                        </span>
+                        <h2>有什么可以帮你？</h2>
+                        <div class="welcome-chips">
+                            <button
+                                v-for="q in quickQuestions.slice(0, 3)"
+                                :key="q"
+                                type="button"
+                                @click="askQuick(q)"
+                            >
+                                {{ q }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 消息气泡 -->
+                    <div
+                        v-for="(msg, index) in messages"
+                        :key="index"
+                        class="message-row"
+                        :class="msg.role === 'user' ? 'row-user' : 'row-assistant'"
+                    >
+                        <span v-if="msg.role !== 'user'" class="msg-avatar assistant-avatar">
+                            <el-icon size="15"><MagicStick /></el-icon>
+                        </span>
+
+                        <div class="bubble" :class="msg.role === 'user' ? 'bubble-user' : 'bubble-assistant'">
+                            <!-- 用户消息 -->
+                            <div v-if="msg.role === 'user'" class="msg-text">{{ msg.content }}</div>
+
+                            <!-- AI 回复 -->
+                            <template v-else>
+                                <MarkdownContent
+                                    class="msg-reply"
+                                    :content="msg.content"
+                                    :streaming="msg.streaming"
+                                />
+
+                                <!-- 回答依据 -->
+                                <el-collapse v-if="msg.sources && msg.sources.length > 0" class="source-collapse">
+                                    <el-collapse-item :name="index">
+                                        <template #title>
+                                            <span class="source-title">
+                                                <el-icon size="13"><Document /></el-icon>
+                                                回答依据（{{ msg.sources.length }}）
+                                            </span>
+                                        </template>
+                                        <div v-for="(src, sIdx) in msg.sources" :key="sIdx" class="source-item">
+                                            <div class="source-summary">
+                                                <div class="source-path">
+                                                    <span class="source-index">来源 {{ sIdx + 1 }}</span>
+                                                    <el-tag size="small" type="info">{{ categoryLabel(src) }}</el-tag>
+                                                    <span class="source-name">{{ knowledgeTitle(src) }}</span>
+                                                </div>
+                                                <el-button
+                                                    v-if="src.content"
+                                                    link
+                                                    type="primary"
+                                                    size="small"
+                                                    @click="toggleSourceContent(msg, sIdx)"
+                                                >
+                                                    {{ src._open ? '收起原文' : '查看原文' }}
+                                                </el-button>
+                                            </div>
+
+                                            <div v-if="src.content && src._open" class="source-content">
+                                                <div class="source-content-title">{{ knowledgeTitle(src) }}</div>
+                                                <pre class="source-content-text">{{ src.content }}</pre>
+                                            </div>
+                                        </div>
+                                    </el-collapse-item>
+                                </el-collapse>
+
+                                <!-- 加载中提示：检索阶段显示具体进度，避免空白等待 -->
+                                <div v-if="msg.loading" class="typing-tip">
+                                    <el-icon class="is-loading"><Loading /></el-icon>
+                                    <span>{{ msg.toolStatus || '正在生成...' }}</span>
+                                </div>
+                            </template>
+                        </div>
+
+                        <span v-if="msg.role === 'user'" class="msg-avatar user-avatar">
+                            {{ userInitial }}
+                        </span>
+                    </div>
                 </div>
-            </div>
 
-            <div class="card-header-row" style="margin-top: 24px;">
-                <span class="card-title">快捷提问</span>
-            </div>
-            <div class="quick-list">
-                <el-button
-                    v-for="q in quickQuestions"
-                    :key="q"
-                    class="quick-btn"
-                    text
-                    :disabled="sending"
-                    @click="askQuick(q)"
-                >
-                    {{ q }}
-                </el-button>
-            </div>
-
-            <div class="card-header-row" style="margin-top: 24px;">
-                <span class="card-title">功能说明</span>
-            </div>
-            <div class="feature-desc">
-                <p>本助手会先从本地养殖知识库（水质管理、病害防治、养殖技术）检索相关资料，再结合这些资料生成回答。</p>
-                <p class="gray-tip">每条回答下方可展开查看回答依据与资料原文。</p>
-            </div>
+                <!-- 输入区 -->
+                <div class="composer">
+                    <el-input
+                        v-model="inputText"
+                        class="composer-input"
+                        type="textarea"
+                        :rows="2"
+                        resize="none"
+                        placeholder="输入养殖问题…"
+                        @keydown.enter.exact.prevent="handleSend"
+                    />
+                    <div class="composer-bar">
+                        <div class="composer-actions">
+                            <el-switch
+                                v-model="webSearchEnabled"
+                                size="small"
+                                active-text="联网"
+                                :disabled="sending"
+                                style="margin-right: auto;"
+                            />
+                            <el-button v-if="sending" plain @click="stopGeneration">停止生成</el-button>
+                            <el-button
+                                type="primary"
+                                :icon="Promotion"
+                                :loading="sending"
+                                :disabled="!inputText.trim()"
+                                @click="handleSend"
+                            >
+                                发送
+                            </el-button>
+                        </div>
+                    </div>
+                </div>
+            </section>
         </div>
     </div>
 </template>
 
 <script setup>
-import { ref, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ChatDotRound, Document, Loading, Delete } from '@element-plus/icons-vue'
+import {
+    ArrowRight,
+    ChatDotRound,
+    Delete,
+    Document,
+    Loading,
+    MagicStick,
+    Plus,
+    Promotion
+} from '@element-plus/icons-vue'
 import MarkdownContent from '@/components/MarkdownContent.vue'
 import {
-    chatAgent, chatAgentStream, getChatSessionId, setChatSessionId,
+    chatAgent, chatAgentStream, getAuthUser, getChatSessionId, setChatSessionId,
     createChatSession, fetchChatSessions, fetchChatMessages, deleteChatSession
 } from '@/services/api'
 
@@ -189,8 +252,17 @@ const CATEGORY_LABELS = {
     general: '综合资料'
 }
 
-// 消息列表：{ role: 'user' | 'assistant', content, sources, loading, streaming }
+// 消息列表：{ role: 'user' | 'assistant', content, sources, loading, streaming, toolStatus }
 const messages = ref([])
+
+// 是否允许本次提问联网检索（后端仍会按本地知识命中情况决定要不要真的检索）
+const webSearchEnabled = ref(false)
+
+const userInitial = computed(() => {
+    const user = getAuthUser()
+    const name = user?.display_name || user?.username || '我'
+    return String(name).trim().slice(0, 1).toUpperCase()
+})
 
 /** 规范化来源：兼容没有原文的旧会话，并挂上前端展开状态 */
 function normalizeSources(list) {
@@ -350,7 +422,8 @@ async function handleSend() {
 
     // reactive 包装：流式过程中直接修改该对象即可触发视图更新
     const assistantMsg = reactive({
-        role: 'assistant', content: '', sources: [], loading: true, streaming: false
+        role: 'assistant', content: '', sources: [],
+        loading: true, streaming: false, toolStatus: ''
     })
     messages.value.push(assistantMsg)
     sending.value = true
@@ -378,13 +451,32 @@ async function handleSend() {
     try {
         streamResult = await chatAgentStream(text, getChatSessionId(), {
             signal: controller.signal,
+            enableWeb: webSearchEnabled.value,
             onMeta: sources => {
                 assistantMsg.sources = normalizeSources(sources)
                 resetIdleTimer(controller)
             },
+            // 工具通道会先推检索进度，再一次性给正文
+            onTool: data => {
+                if (data?.phase === 'start') {
+                    assistantMsg.toolStatus = data.name === 'web_search'
+                        ? '正在检索网络资料...'
+                        : '正在检索知识库...'
+                } else {
+                    assistantMsg.toolStatus = ''
+                }
+                resetIdleTimer(controller)
+            },
             onDelta: appendDelta,
             onError: message => { streamError = message },
-            onDone: clearIdleTimer
+            onDone: data => {
+                // 工具通道的参考来源随 done 一起下发
+                if (Array.isArray(data?.sources) && data.sources.length) {
+                    assistantMsg.sources = normalizeSources(data.sources)
+                }
+                assistantMsg.toolStatus = ''
+                clearIdleTimer()
+            }
         })
     } catch (err) {
         streamFailure = err
@@ -416,6 +508,7 @@ async function handleSend() {
 
     assistantMsg.loading = false
     assistantMsg.streaming = false
+    assistantMsg.toolStatus = ''
     sending.value = false
     activeController = null
     clearIdleTimer()
@@ -430,9 +523,7 @@ function stopGeneration() {
     activeController?.abort()
 }
 
-/**
- * 快捷问题直接发送
- */
+/** 快捷问题直接发送 */
 function askQuick(question) {
     inputText.value = question
     handleSend()
@@ -454,65 +545,255 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.agent-chat-page {
-    display: flex;
-    gap: 20px;
-    padding: 20px;
-    max-width: 1400px;
-    margin: 0 auto;
-    min-height: 70vh;
+.chat-layout {
+    display: grid;
+    grid-template-columns: 320px minmax(0, 1fr);
+    gap: 18px;
+    align-items: stretch;
 }
 
-.chat-panel {
-    flex: 1;
+/* ---------- 左栏 ---------- */
+.session-panel {
     display: flex;
     flex-direction: column;
-    padding: 20px;
+    gap: 18px;
+    min-height: 0;
 }
 
-.side-panel {
-    width: 320px;
+.session-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+}
+.new-session-btn {
     flex-shrink: 0;
-    padding: 20px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 9px;
+    font-size: 12px;
 }
 
-.card-wrapper {
-    background: #fff;
-    border-radius: 12px;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+.session-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 238px;
+    overflow-y: auto;
+    margin: -4px -4px 0;
+    padding: 4px;
 }
-
-.card-header-row {
+.session-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 16px;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
 }
-
-/* 消息列表 */
-.message-list {
+.session-item:hover {
+    background: var(--surface-2);
+    border-color: var(--line);
+}
+.session-item.is-active {
+    background: var(--accent-soft);
+    border-color: rgba(15, 138, 124, 0.18);
+}
+.session-title {
     flex: 1;
-    overflow-y: auto;
-    padding: 10px 4px;
-    min-height: 400px;
-    max-height: 60vh;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+    font-size: 12.5px;
+}
+.session-item.is-active .session-title {
+    color: var(--accent-ink);
+    font-weight: 600;
+}
+.session-del {
+    flex-shrink: 0;
+    padding: 2px;
+    color: var(--text-3);
+    opacity: 0;
+    transition: opacity 0.18s ease, color 0.18s ease;
+}
+.session-item:hover .session-del,
+.session-item.is-active .session-del {
+    opacity: 1;
+}
+.session-del:hover {
+    color: var(--danger);
+    background: transparent;
+}
+.session-empty {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    align-items: center;
+    gap: 8px;
+    padding: 28px 10px;
+    color: var(--text-3);
+    font-size: 12px;
+    background: var(--surface-2);
+    border-radius: 12px;
 }
 
-.welcome-tip {
+.panel-block {
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+}
+.panel-title {
+    margin-bottom: 10px;
+    color: var(--text-3);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+.quick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.quick-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #ffffff;
+    color: var(--text-2);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+.quick-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+}
+.quick-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+.quick-btn .el-icon {
+    flex-shrink: 0;
+    color: var(--text-3);
+}
+.quick-btn:hover .el-icon {
+    color: var(--accent-strong);
+}
+
+/* ---------- 右栏：对话 ---------- */
+.chat-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 620px;
+    height: calc(100vh - 156px);
+    padding: 20px 22px;
+}
+
+.chat-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+}
+.bot-id {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+.bot-avatar {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, #12998b, #0a675d);
+    color: #ffffff;
+    flex-shrink: 0;
+    box-shadow: 0 10px 20px -14px rgba(11, 114, 103, 0.9);
+}
+.header-new-btn {
+    display: none;
+}
+
+.message-list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    overflow-y: auto;
+    padding: 20px 4px 16px;
+    min-height: 0;
+}
+
+/* 空状态 */
+.chat-welcome {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     text-align: center;
-    color: #909399;
-    padding: 60px 20px;
+    padding: 30px 20px;
 }
-.welcome-tip p {
-    margin-top: 12px;
-    font-size: 14px;
+.welcome-mark {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    margin-bottom: 18px;
+    border-radius: 20px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+.chat-welcome h2 {
+    color: var(--text);
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+.welcome-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 22px;
+}
+.welcome-chips button {
+    padding: 8px 13px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #ffffff;
+    color: var(--text-2);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+.welcome-chips button:hover {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+    background: var(--accent-soft);
 }
 
+/* 消息 */
 .message-row {
     display: flex;
+    align-items: flex-start;
+    gap: 9px;
 }
 .row-user {
     justify-content: flex-end;
@@ -520,58 +801,81 @@ onBeforeUnmount(() => {
 .row-assistant {
     justify-content: flex-start;
 }
+.msg-avatar {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+.assistant-avatar {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+.user-avatar {
+    background: var(--ink-2);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+}
 
 .bubble {
     max-width: 78%;
-    padding: 12px 16px;
-    border-radius: 12px;
-    font-size: 14px;
-    line-height: 1.6;
+    padding: 12px 15px;
+    border-radius: 14px;
+    font-size: 13.5px;
+    line-height: 1.7;
     white-space: pre-wrap;
     word-break: break-word;
 }
 .bubble-user {
-    background: #409EFF;
-    color: #fff;
-    border-bottom-right-radius: 4px;
+    border-bottom-right-radius: 5px;
+    background: linear-gradient(135deg, #12998b 0%, #0b7267 100%);
+    color: #ffffff;
+    box-shadow: 0 12px 24px -20px rgba(11, 114, 103, 0.9);
 }
 .bubble-assistant {
-    background: #f4f6f8;
-    color: #303133;
-    border-bottom-left-radius: 4px;
+    border: 1px solid var(--line);
+    border-bottom-left-radius: 5px;
+    background: var(--surface-2);
+    color: var(--text);
 }
-
-/* Markdown 正文由块级标签控制换行，不再沿用气泡的 pre-wrap */
 .msg-reply {
     white-space: normal;
 }
 
 /* 回答依据 */
 .source-collapse {
-    margin-top: 8px;
-    border: none;
+    margin-top: 10px;
+    border-top: 1px solid var(--line);
+    border-bottom: none;
     background: transparent;
     --el-collapse-border-color: transparent;
     --el-collapse-header-bg-color: transparent;
     --el-collapse-content-bg-color: transparent;
 }
+.source-collapse :deep(.el-collapse-item__header) {
+    height: 34px;
+    line-height: 34px;
+    border-bottom: none;
+}
+.source-collapse :deep(.el-collapse-item__wrap) {
+    border-bottom: none;
+}
 .source-title {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    color: #909399;
-}
-.source-hint {
-    margin: 0 0 8px;
-    font-size: 12px;
-    color: #a8abb2;
-    line-height: 1.6;
+    gap: 5px;
+    color: var(--text-3);
+    font-size: 11.5px;
+    font-weight: 600;
 }
 .source-item {
-    padding: 6px 0;
-    border-bottom: 1px dashed #e4e7ed;
-    font-size: 12px;
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--line);
+    font-size: 11.5px;
 }
 .source-item:last-child {
     border-bottom: none;
@@ -590,24 +894,24 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
 }
 .source-index {
-    color: #909399;
+    color: var(--text-3);
     flex-shrink: 0;
 }
 .source-name {
-    color: #606266;
+    color: var(--text-2);
     word-break: break-all;
 }
 .source-content {
-    margin-top: 6px;
-    padding: 8px 10px;
-    background: #f7f9fb;
-    border-left: 3px solid #d9ecff;
-    border-radius: 4px;
+    margin-top: 8px;
+    padding: 9px 11px;
+    border-left: 2px solid var(--accent);
+    border-radius: 6px;
+    background: rgba(15, 138, 124, 0.05);
 }
 .source-content-title {
     margin-bottom: 4px;
-    font-weight: 600;
-    color: #303133;
+    color: var(--text);
+    font-weight: 650;
 }
 .source-content-text {
     margin: 0;
@@ -616,102 +920,92 @@ onBeforeUnmount(() => {
     white-space: pre-wrap;
     word-break: break-word;
     font-family: inherit;
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1.7;
-    color: #606266;
+    color: var(--text-2);
 }
 
-/* 输入区 */
-.input-area {
-    margin-top: 16px;
-    border-top: 1px solid #e4e7ed;
-    padding-top: 16px;
-}
-.input-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 10px;
-}
-
-/* 加载动画 */
+/* 加载 */
 .typing-tip {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-top: 8px;
-    font-size: 12px;
-    color: #909399;
+    margin-top: 6px;
+    color: var(--text-3);
+    font-size: 11.5px;
 }
 
-/* 历史会话 */
-.session-empty {
-    font-size: 12px;
-    color: #909399;
-    padding: 8px 4px;
+/* 输入区 */
+.composer {
+    margin-top: auto;
+    padding: 12px 14px 10px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #ffffff;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
-.session-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 220px;
-    overflow-y: auto;
+.composer:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(15, 138, 124, 0.1);
 }
-.session-item {
+.composer-input :deep(.el-textarea__inner) {
+    padding: 0;
+    border: none;
+    box-shadow: none !important;
+    background: transparent;
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: var(--text);
+}
+.composer-input :deep(.el-textarea__inner)::placeholder {
+    color: var(--text-3);
+}
+.composer-bar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 6px 8px;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 13px;
-    color: #606266;
-}
-.session-item:hover {
-    background: #ecf5ff;
-}
-.session-item.is-active {
-    background: #409EFF;
-    color: #fff;
-}
-.session-title {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.session-del {
-    margin-left: 4px;
-    padding: 2px;
-    color: inherit;
-}
-
-/* 快捷问题 */
-.quick-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-.quick-btn {
-    justify-content: flex-start;
-    color: #409EFF;
-    white-space: normal;
-    text-align: left;
-    height: auto;
-    padding: 8px 12px;
-    border-radius: 6px;
-}
-.quick-btn:hover {
-    background: #ecf5ff;
-}
-
-.feature-desc {
-    font-size: 13px;
-    color: #606266;
-    line-height: 1.7;
-}
-.feature-desc p {
+    justify-content: flex-end;
+    gap: 10px;
     margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+}
+.composer-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 响应式 */
+@media (max-width: 1080px) {
+    .chat-layout {
+        grid-template-columns: 1fr;
+    }
+    .header-new-btn {
+        display: inline-flex;
+    }
+    .chat-panel {
+        order: 1;
+        height: auto;
+        min-height: 640px;
+    }
+    .session-panel {
+        order: 2;
+    }
+    .session-list {
+        max-height: 240px;
+    }
+}
+
+@media (max-width: 640px) {
+    .chat-panel {
+        padding: 16px;
+        min-height: 560px;
+    }
+    .bubble {
+        max-width: 86%;
+    }
+    .message-list {
+        padding: 16px 0 12px;
+    }
 }
 </style>

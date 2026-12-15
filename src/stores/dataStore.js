@@ -1,5 +1,7 @@
 import { reactive } from 'vue'
 
+import { METRIC_TABS } from '@/utils/metrics'
+
 /**
  * 全局状态
  *
@@ -7,18 +9,16 @@ import { reactive } from 'vue'
  * 未获取到数据时统一为 null，由视图渲染为 "--"。
  */
 
-const METRIC_TABS = ['水温', '溶解氧（DO）', 'pH 值', '氨氮', '亚硝酸盐', '浊度', '水位']
-
 function createEmptyChartMap() {
     const map = {}
     METRIC_TABS.forEach(tab => {
-        map[tab] = { xAxis: [], values: [], fromCache: false, error: null }
+        map[tab] = { points: [], xAxis: [], values: [], fromCache: false, error: null }
     })
     return map
 }
 
 export const dataStore = reactive({
-    currentTime: '--:--',
+    currentTime: '--:--:--',
     poolId: 'pond1',
 
     // 7 项真实指标，未获取到数据时为 null
@@ -39,7 +39,7 @@ export const dataStore = reactive({
     activeAlerts: [],
 
     predictTabs: METRIC_TABS,
-    activePredictTab: '水温',
+    activePredictTab: METRIC_TABS[0],
     predictChartMap: createEmptyChartMap()
 })
 

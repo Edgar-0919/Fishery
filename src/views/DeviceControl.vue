@@ -1,157 +1,141 @@
 <template>
-    <div class="page-devices">
+    <div class="page-shell">
+        <header class="page-head">
+            <div class="page-title-row">
+                <h1 class="page-title">设备控制</h1>
+                <span class="soft-pill">硬件未接线</span>
+            </div>
+            <div class="page-head-side">
+                <el-button :icon="Refresh" :loading="loading" @click="refreshAll">刷新</el-button>
+            </div>
+        </header>
+
         <!-- 统计概览 -->
         <div class="stat-row">
             <div class="card-wrapper stat-card">
-                <span class="stat-label">设备总数</span>
+                <div class="stat-top">
+                    <span class="stat-label">设备总数</span>
+                    <span class="stat-icon"><el-icon size="17"><Cpu /></el-icon></span>
+                </div>
                 <span class="stat-value">{{ devices.length }}</span>
-                <span class="stat-hint">可控设备 · {{ scopeHint }}</span>
             </div>
             <div class="card-wrapper stat-card">
-                <span class="stat-label">运行中</span>
+                <div class="stat-top">
+                    <span class="stat-label">运行中</span>
+                    <span class="stat-icon is-success"><el-icon size="17"><VideoPlay /></el-icon></span>
+                </div>
                 <span class="stat-value success">{{ statusCount.running }}</span>
-                <span class="stat-hint">正在执行任务</span>
             </div>
             <div class="card-wrapper stat-card">
-                <span class="stat-label">在线</span>
+                <div class="stat-top">
+                    <span class="stat-label">在线</span>
+                    <span class="stat-icon"><el-icon size="17"><Connection /></el-icon></span>
+                </div>
                 <span class="stat-value primary">{{ statusCount.online }}</span>
-                <span class="stat-hint">待命状态</span>
             </div>
             <div class="card-wrapper stat-card">
-                <span class="stat-label">离线</span>
+                <div class="stat-top">
+                    <span class="stat-label">离线</span>
+                    <span class="stat-icon is-info"><el-icon size="17"><SwitchButton /></el-icon></span>
+                </div>
                 <span class="stat-value muted">{{ statusCount.offline }}</span>
-                <span class="stat-hint">无法下发指令</span>
             </div>
         </div>
 
         <!-- 设备卡片 -->
-        <div class="card-wrapper device-panel">
-            <div class="card-header-row">
-                <span class="card-title">设备控制</span>
+        <section class="device-section">
+            <div class="section-head">
+                <h2 class="card-title">设备</h2>
                 <div class="header-actions">
-                    <el-tag type="info" size="small" effect="plain">
-                        硬件未接线 · 状态为指令目标态
-                    </el-tag>
                     <el-input
                         v-model="pondFilter"
-                        placeholder="按鱼塘筛选列表"
+                        placeholder="按鱼塘筛选"
                         size="small"
                         clearable
-                        style="width: 160px;"
+                        :prefix-icon="Search"
+                        style="width: 170px;"
                         @change="loadCommands"
                     />
-                    <el-button size="small" :loading="loading" @click="refreshAll">刷新</el-button>
                 </div>
             </div>
 
             <el-empty
                 v-if="!loading && devices.length === 0"
-                description="暂无设备。请先在 control_devices 表中配置设备"
+                description="暂无设备"
             />
 
             <div v-for="group in groupedDevices" :key="group.pondId" class="pond-group">
                 <div class="pond-group-title">
-                    <span>{{ group.pondName }}</span>
-                    <span class="gray-tip">{{ group.devices.length }} 台</span>
+                    <div class="pond-name">
+                        <span class="pond-dot"></span>
+                        {{ group.pondName }}
+                        <span class="soft-pill">{{ group.devices.length }} 台</span>
+                    </div>
                 </div>
+
                 <div class="device-grid">
-                    <div
+                    <article
                         v-for="device in group.devices"
                         :key="device.id"
-                        :class="['device-card', device.status === 'running' ? 'is-running' : '']"
+                        :class="['device-card', `is-${device.status}`]"
                     >
-                        <div class="device-card-head">
-                            <div>
-                                <div class="device-name">{{ device.device_name || device.device_identifier }}</div>
-                                <div class="gray-tip">{{ deviceTypeLabel(device.device_type) }} · {{ device.device_identifier }}</div>
+                        <div class="device-head">
+                            <span class="device-icon">
+                                <el-icon size="18"><Cpu /></el-icon>
+                            </span>
+                            <div class="device-title">
+                                <strong>{{ device.device_name || device.device_identifier }}</strong>
+                                <span class="device-sub">
+                                    {{ deviceTypeLabel(device.device_type) }} · {{ device.device_identifier }}
+                                </span>
                             </div>
-                            <el-tag :type="deviceStatusType(device.status)" size="small">
+                            <span :class="['status-badge', `is-${device.status}`]">
+                                <i class="status-dot"></i>
                                 {{ deviceStatusLabel(device.status) }}
-                            </el-tag>
+                            </span>
                         </div>
 
-                        <div class="device-card-body">
-                            <span class="gray-tip">设备类型</span>
-                            <span class="device-meta">{{ deviceTypeLabel(device.device_type) }}</span>
-                        </div>
-
-                        <div class="device-card-actions">
+                        <div class="device-actions">
                             <el-button
                                 v-if="device.status !== 'running'"
                                 type="primary"
                                 size="small"
+                                :icon="VideoPlay"
                                 :disabled="device.status === 'offline' || submittingId === device.id"
                                 :loading="submittingId === device.id"
                                 @click="handleCommand(device, `start_${device.device_type}`)"
                             >
-                                启动
+                                启动设备
                             </el-button>
                             <el-button
                                 v-else
                                 type="warning"
+                                plain
                                 size="small"
                                 :loading="submittingId === device.id"
                                 @click="handleCommand(device, `stop_${device.device_type}`)"
                             >
-                                停止
+                                停止设备
                             </el-button>
-                            <span v-if="device.status === 'offline'" class="gray-tip">设备离线，不可下发</span>
+                            <span v-if="device.status === 'offline'" class="gray-tip">离线，不可下发</span>
                         </div>
-                    </div>
+                    </article>
                 </div>
             </div>
-        </div>
+        </section>
 
         <!-- 指令记录 -->
         <div class="card-wrapper command-panel">
             <div class="card-header-row">
-                <span class="card-title">最近指令记录</span>
-                <span class="gray-tip">来自 Agent 自动决策与人工下发 · 闭环终点为指令登记</span>
+                <h2 class="card-title">最近指令记录</h2>
             </div>
-            <el-table
-                :data="commands"
-                v-loading="loading"
+            <DecisionRecordsTable
+                :decisions="commands"
+                :loading="loading"
                 empty-text="暂无指令记录"
-                style="width: 100%"
-                max-height="420"
-            >
-                <el-table-column label="时间" width="180">
-                    <template #default="{ row }">{{ formatTime(row.ts) }}</template>
-                </el-table-column>
-                <el-table-column label="设备" min-width="160">
-                    <template #default="{ row }">
-                        <div>{{ row.device_id }}</div>
-                        <div class="gray-tip">{{ row.pond_id }}</div>
-                    </template>
-                </el-table-column>
-                <el-table-column label="指令" width="140">
-                    <template #default="{ row }">
-                        <span class="mono">{{ commandLabel(row.command_type) }}</span>
-                    </template>
-                </el-table-column>
-                <el-table-column label="来源" width="100">
-                    <template #default="{ row }">
-                        <el-tag size="small" :type="row.trigger_source === 'manual' ? 'info' : 'primary'">
-                            {{ row.trigger_source === 'manual' ? '人工' : 'Agent' }}
-                        </el-tag>
-                    </template>
-                </el-table-column>
-                <el-table-column label="状态" width="110">
-                    <template #default="{ row }">
-                        <el-tag size="small" :type="commandStatusType(row.status)">
-                            {{ commandStatusLabel(row.status) }}
-                        </el-tag>
-                    </template>
-                </el-table-column>
-                <el-table-column label="关联告警" min-width="140">
-                    <template #default="{ row }">
-                        {{ formatAlertType(row.alert_type || row.trigger_alert_id) }}
-                    </template>
-                </el-table-column>
-                <el-table-column label="执行结果" min-width="160" show-overflow-tooltip>
-                    <template #default="{ row }">{{ row.result || '--' }}</template>
-                </el-table-column>
-            </el-table>
+                :max-height="420"
+                show-device
+            />
         </div>
     </div>
 </template>
@@ -159,6 +143,14 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+    Connection,
+    Cpu,
+    Refresh,
+    Search,
+    SwitchButton,
+    VideoPlay
+} from '@element-plus/icons-vue'
 import {
     fetchAgentDecisions,
     sendDeviceCommand
@@ -168,24 +160,14 @@ import {
     refreshDevices,
     countDeviceStatus,
     deviceTypeLabel,
-    deviceStatusLabel,
-    deviceStatusType
+    deviceStatusLabel
 } from '@/stores/deviceStore'
+import DecisionRecordsTable from '@/components/DecisionRecordsTable.vue'
 
 const commands = ref([])
 const loading = ref(false)
 const submittingId = ref(null)
 const pondFilter = ref('')
-
-const SENSOR_LABELS = {
-    temperature: '水温',
-    ph_value: 'pH',
-    dissolved_oxygen: '溶解氧',
-    ammonia_nitrogen: '氨氮',
-    nitrite: '亚硝酸盐',
-    ts_value: '浊度',
-    water_level: '水位'
-}
 
 // 设备状态统一取自 deviceStore；池塘筛选只影响本页展示，不改变全局状态
 const devices = computed(() => {
@@ -195,10 +177,6 @@ const devices = computed(() => {
         String(device.pond_id || '').toLowerCase().includes(keyword)
     )
 })
-
-const scopeHint = computed(() =>
-    pondFilter.value.trim() ? `筛选：${pondFilter.value.trim()}` : '全部养殖池'
-)
 
 const statusCount = computed(() => countDeviceStatus(devices.value))
 
@@ -217,45 +195,6 @@ const groupedDevices = computed(() => {
     })
     return Array.from(map.values())
 })
-
-function commandLabel(type) {
-    const labels = {
-        start_aerator: '启动增氧机',
-        stop_aerator: '停止增氧机',
-        start_pump: '启动水泵',
-        stop_pump: '停止水泵',
-        start_feeder: '启动投饵机',
-        stop_feeder: '停止投饵机',
-        alert_human: '转人工',
-        no_action: '无动作'
-    }
-    return labels[type] || type || '--'
-}
-
-function commandStatusLabel(status) {
-    return { executed: '已执行', pending_approval: '待确认', failed: '失败' }[status] || status || '--'
-}
-
-function commandStatusType(status) {
-    return { executed: 'success', pending_approval: 'warning', failed: 'danger' }[status] || 'info'
-}
-
-function formatAlertType(type) {
-    if (!type) return '--'
-    if (type === 'effect_check_failed') return '指令效果未达标'
-    let m = type.match(/^(.+?)_(low|high)_warning$/)
-    if (m) return `${SENSOR_LABELS[m[1]] || m[1]}${m[2] === 'low' ? '偏低' : '偏高'}（预警）`
-    m = type.match(/^(.+?)_trend_(rising|falling)$/)
-    if (m) return `${SENSOR_LABELS[m[1]] || m[1]}持续${m[2] === 'rising' ? '上升' : '下降'}（趋势）`
-    m = type.match(/^(.+?)_(low|high)$/)
-    if (m) return `${SENSOR_LABELS[m[1]] || m[1]}${m[2] === 'low' ? '过低' : '过高'}`
-    return type
-}
-
-function formatTime(value) {
-    if (!value) return '--'
-    return String(value).replace('T', ' ').slice(0, 19)
-}
 
 async function loadCommands() {
     const result = await fetchAgentDecisions({
@@ -328,152 +267,193 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.page-devices {
-    width: 96%;
-    max-width: 1920px;
-    margin: 0 auto;
-    padding-bottom: 40px;
-}
-
-.stat-row {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 20px;
-    margin-bottom: 20px;
-}
-
-.stat-card {
+.page-title-row {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-height: 120px;
-    justify-content: center;
-}
-
-.stat-label {
-    font-size: 15px;
-    color: #606266;
-    font-weight: 500;
-}
-
-.stat-value {
-    font-size: 34px;
-    font-weight: 700;
-    line-height: 1.1;
-    color: #303133;
-}
-
-.stat-value.success { color: #67C23A; }
-.stat-value.primary { color: #409EFF; }
-.stat-value.muted { color: #909399; }
-
-.stat-hint {
-    font-size: 12px;
-    color: #909399;
-}
-
-.card-header-row {
-    display: flex;
-    justify-content: space-between;
     align-items: center;
-    margin-bottom: 12px;
-    gap: 12px;
-    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.device-section {
+    margin-bottom: 22px;
+}
+
+.section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+}
+.section-head .card-title {
+    flex-shrink: 0;
 }
 
 .header-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
-}
-
-.device-panel {
-    margin-bottom: 20px;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .pond-group {
-    margin-bottom: 18px;
+    margin-bottom: 22px;
 }
-
 .pond-group:last-child {
     margin-bottom: 0;
 }
-
 .pond-group-title {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    font-weight: 600;
-    color: #303133;
-    margin-bottom: 10px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid #ebeef5;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+}
+.pond-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 650;
+}
+.pond-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: var(--accent);
 }
 
 .device-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+    gap: 12px;
 }
-
 .device-card {
-    background: #f5f9fc;
-    border: 1px solid #d9ecff;
-    border-radius: 8px;
-    padding: 14px;
-    transition: all 0.3s ease;
-}
-
-.device-card.is-running {
-    background: #f0f9eb;
-    border-color: #c2e7b0;
-}
-
-.device-card-head {
     display: flex;
-    justify-content: space-between;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.device-card:hover {
+    border-color: var(--line-strong);
+}
+.device-card.is-running {
+    border-color: #cfe9da;
+    background: #fbfefc;
+}
+.device-head {
+    display: flex;
     align-items: flex-start;
     gap: 10px;
-    margin-bottom: 10px;
 }
-
-.device-name {
-    font-weight: 600;
-    font-size: 16px;
-    color: #303133;
-    margin-bottom: 2px;
+.device-icon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    flex-shrink: 0;
 }
-
-.device-card-body {
+.is-running .device-icon {
+    background: #eaf6f0;
+    color: var(--success);
+}
+.device-title {
     display: flex;
-    justify-content: space-between;
-    font-size: 13px;
-    color: #606266;
-    margin-bottom: 12px;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+}
+.device-title strong {
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.device-sub {
+    color: var(--text-3);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.status-badge .status-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.status-badge.is-running {
+    background: #eaf6f0;
+    color: var(--success);
+}
+.status-badge.is-running .status-dot {
+    animation: pulse-dot 2.4s ease-out infinite;
+}
+.status-badge.is-online {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+.status-badge.is-offline {
+    background: var(--surface-3);
+    color: var(--text-3);
 }
 
-.device-meta {
-    font-weight: 500;
-}
-
-.device-card-actions {
+.device-actions {
     display: flex;
     align-items: center;
     gap: 10px;
+    margin-top: auto;
+}
+.device-actions .el-button {
+    min-width: 104px;
 }
 
 .command-panel {
     min-height: 260px;
 }
 
-.mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 13px;
-}
-
-@media (max-width: 1200px) {
-    .stat-row {
-        grid-template-columns: repeat(2, 1fr);
+@media (max-width: 760px) {
+    .section-head {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+    .header-actions {
+        width: 100%;
+    }
+    .header-actions :deep(.el-input) {
+        flex: 1;
+        width: auto !important;
+    }
+    .device-grid {
+        grid-template-columns: 1fr;
     }
 }
 </style>

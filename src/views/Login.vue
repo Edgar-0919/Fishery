@@ -1,33 +1,34 @@
 <template>
     <div class="login-page">
-        <div class="login-card card-wrapper">
-            <div class="brand">
-                <img class="brand-logo" src="../static/newfish_logo.png" alt="Logo" />
-                <h1 class="brand-title">智慧渔业养殖管理系统</h1>
-                <p class="gray-tip">IoT + AI Agent 水质监控与自动决策</p>
+        <div class="login-card">
+            <div class="login-brand">
+                <img class="login-logo" src="../static/newfish_logo.png" alt="智慧渔业" />
+                <h1 class="login-title">智慧渔业养殖管理系统</h1>
             </div>
 
             <el-form class="login-form" @submit.prevent="handleLogin">
-                <el-form-item>
+                <div class="field">
+                    <span class="field-label">账号</span>
                     <el-input
                         v-model="form.username"
-                        placeholder="用户名"
+                        placeholder="请输入账号"
                         size="large"
                         :prefix-icon="User"
                         clearable
                     />
-                </el-form-item>
-                <el-form-item>
+                </div>
+                <div class="field">
+                    <span class="field-label">密码</span>
                     <el-input
                         v-model="form.password"
                         type="password"
-                        placeholder="密码"
+                        placeholder="请输入密码"
                         size="large"
                         :prefix-icon="Lock"
                         show-password
                         @keyup.enter="handleLogin"
                     />
-                </el-form-item>
+                </div>
 
                 <el-alert
                     v-if="errorMessage"
@@ -45,13 +46,11 @@
                     :loading="loading"
                     @click="handleLogin"
                 >
-                    登 录
+                    登录
                 </el-button>
             </el-form>
 
-            <p class="login-tip gray-tip">
-                默认账号 admin / admin123，首次登录后请及时修改密码
-            </p>
+            <p class="login-tip">默认账号 admin / admin123</p>
         </div>
     </div>
 </template>
@@ -100,58 +99,93 @@ async function handleLogin() {
 
 <style scoped>
 .login-page {
+    display: grid;
+    place-items: center;
     min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     padding: 24px;
     background: var(--bg-gradient);
 }
 
 .login-card {
     width: 100%;
-    max-width: 420px;
-    padding: 40px 36px 28px;
-    background: rgba(255, 255, 255, 0.92);
+    max-width: 400px;
+    padding: 40px 36px 26px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    box-shadow: var(--shadow-card);
 }
 
-.brand {
-    text-align: center;
+.login-brand {
     margin-bottom: 28px;
+    text-align: center;
 }
-
-.brand-logo {
-    width: 120px;
-    height: 64px;
+.login-logo {
+    width: 60px;
+    height: 42px;
+    margin-bottom: 16px;
     object-fit: contain;
-    margin-bottom: 12px;
 }
-
-.brand-title {
-    font-size: 21px;
+.login-title {
+    color: var(--text);
+    font-size: 19px;
     font-weight: 700;
-    color: #303133;
-    letter-spacing: 1px;
-    margin-bottom: 6px;
+    letter-spacing: -0.01em;
+    line-height: 1.4;
 }
 
 .login-form {
-    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
 }
-
-.login-btn {
-    width: 100%;
-    margin-top: 6px;
-    letter-spacing: 4px;
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
 }
-
-.login-alert {
-    margin-bottom: 12px;
-}
-
-.login-tip {
-    margin-top: 20px;
-    text-align: center;
+.field-label {
+    color: var(--text-2);
     font-size: 12px;
+    font-weight: 600;
+}
+.field :deep(.el-input__wrapper) {
+    padding: 2px 14px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    box-shadow: 0 0 0 1px var(--line) inset;
+}
+.field :deep(.el-input__wrapper.is-focus) {
+    background: var(--surface);
+}
+.field :deep(.el-input__inner) {
+    height: 42px;
+    font-size: 14px;
+}
+.login-alert {
+    border-radius: 10px;
+}
+.login-btn {
+    height: 46px;
+    margin-top: 4px;
+    border-radius: 10px;
+    font-size: 14px;
+    letter-spacing: 0.06em;
+}
+.login-tip {
+    margin-top: 22px;
+    color: var(--text-3);
+    font-size: 11.5px;
+    text-align: center;
+}
+
+@media (max-width: 480px) {
+    .login-page {
+        padding: 16px;
+    }
+    .login-card {
+        padding: 32px 24px 22px;
+        border-radius: 16px;
+    }
 }
 </style>

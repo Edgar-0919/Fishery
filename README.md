@@ -26,13 +26,14 @@ ui/
 └── src/
     ├── main.js                   # 应用入口：挂载 Vue、注册路由与 Element Plus
     ├── App.vue                   # 根组件：顶部导航 + 路由视图
-    ├── router/index.js           # 7 个业务页面 + 登录页（8 个视图），含根重定向与 404 兜底
+    ├── router/index.js           # 6 个业务页面 + 登录页（7 个视图），含根重定向与 404 兜底
     ├── stores/dataStore.js       # 全局状态（指标、告警、趋势图数据）
     ├── services/api.js           # 后端 API 调用、令牌、SSE 解析、超时与本地缓存
+    ├── utils/chart.js            # 趋势图数据整理（固定 10 个采样点、秒级时间轴）
     ├── components/
     │   ├── TopNavbar.vue         # 全局顶部导航栏 + 用户菜单（修改密码 / 退出）
     │   └── MarkdownContent.vue   # AI 回复的 Markdown 渲染（marked + DOMPurify）
-    ├── styles/global.css         # 公共样式与 Element Plus 覆盖
+    ├── styles/global.css         # 公共设计系统与 Element Plus 主题
     ├── static/                   # 图片资源
     └── views/
         ├── RealtimeMonitor.vue   # 首页：实时指标 + 趋势图 + 活跃告警
@@ -41,8 +42,7 @@ ui/
         ├── ManualTasks.vue       # 人工工单：认领处理与关闭
         ├── DeviceControl.vue     # 设备控制：状态卡片 + 手动下发指令
         ├── AgentChat.vue         # AI 养殖助手（流式问答 + RAG 来源 + 会话管理）
-        ├── Login.vue             # 登录页
-        └── PlaceholderPage.vue   # 占位页（/settings）
+        └── Login.vue             # 登录页
 ```
 
 ## 快速开始
@@ -52,7 +52,7 @@ ui/
 - Node.js 18+、npm
 - 后端已按 `Backend/README.md` 在本机启动（默认 `http://localhost:8000`）
 
-### 安装依赖并启动开发服务器
+### 安装依赖并启动
 
 ```bash
 cd ui
@@ -62,13 +62,14 @@ npm run dev
 
 默认端口 `3000`，启动后浏览器自动打开 `http://localhost:3000`。未配置 `VITE_API_BASE_URL` 时，请求直连 `http://localhost:8000`，依赖后端 CORS（默认允许所有来源）。
 
-### 生产构建
+### 构建与本地预览
 
 ```bash
-npm run build
+npm run build      # 产物输出到 dist/
+npm run preview    # 本机预览构建产物
 ```
 
-产物输出到 `dist/`，可用 `npm run preview`、`npx serve dist` 或任意静态服务器托管。若前后端不同源，构建前设置 `VITE_API_BASE_URL` 指向后端，并把 `CORS_ORIGINS` 配成具体来源。
+若前后端不同源，构建前在 `ui/.env.local` 中设置 `VITE_API_BASE_URL` 指向后端地址。
 
 ## 后端接口配置
 
@@ -78,7 +79,6 @@ npm run build
 |---------------------|------|
 | 未设置 | 回退 `http://localhost:8000`（本地开发默认） |
 | 具体地址 | 直连该后端 |
-| 空字符串 | 走同源请求，需自行配置反向代理把 `/api/`、`/onenet/`、`/health` 转发到后端 |
 
 本地可在 `ui/.env.local` 中设置，例如：
 
@@ -129,7 +129,6 @@ VITE_API_BASE_URL=http://localhost:8000
 | `/devices` | DeviceControl |
 | `/data-analysis` | DeviceDataAnalysis |
 | `/agent-chat` | AgentChat |
-| `/settings` | PlaceholderPage |
 
 `beforeEach` 会在未登录时跳转到登录页，已登录访问 `/login` 会回到 `/home`；未匹配路径统一重定向到 `/home`。
 

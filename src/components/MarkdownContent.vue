@@ -62,12 +62,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .markdown-body {
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 1.75;
     /* 覆盖气泡继承的 pre-wrap，换行交给 Markdown 块级标签处理 */
     white-space: normal;
     word-break: break-word;
-    color: #303133;
+    color: var(--text);
 }
 
 .markdown-body :deep(p),
@@ -85,8 +85,10 @@ onBeforeUnmount(() => {
 .markdown-body :deep(h3),
 .markdown-body :deep(h4) {
     margin: 14px 0 8px;
-    font-weight: 600;
+    font-weight: 650;
     line-height: 1.4;
+    color: var(--text);
+    letter-spacing: -0.01em;
 }
 .markdown-body :deep(h1) { font-size: 1.35em; }
 .markdown-body :deep(h2) { font-size: 1.2em; }
@@ -101,33 +103,35 @@ onBeforeUnmount(() => {
     margin: 3px 0;
 }
 .markdown-body :deep(strong) {
-    font-weight: 600;
-    color: #1f2d3d;
+    font-weight: 650;
+    color: var(--text);
 }
 
 .markdown-body :deep(a) {
-    color: #409EFF;
+    color: var(--accent-strong);
     text-decoration: none;
+    border-bottom: 1px solid rgba(15, 138, 124, 0.3);
 }
 .markdown-body :deep(a:hover) {
-    text-decoration: underline;
+    color: var(--accent);
 }
 
 .markdown-body :deep(code) {
-    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-family: var(--font-mono);
     font-size: 0.9em;
-    background: rgba(64, 158, 255, 0.1);
+    background: rgba(15, 138, 124, 0.08);
+    color: var(--accent-ink);
     padding: 2px 5px;
-    border-radius: 4px;
+    border-radius: 5px;
 }
 .markdown-body :deep(pre) {
-    background: #2d3139;
-    color: #e6e9ef;
+    background: #0b2420;
+    color: #dbe9e4;
     padding: 12px 14px;
-    border-radius: 8px;
+    border-radius: 10px;
     overflow-x: auto;
-    font-size: 12.5px;
-    line-height: 1.6;
+    font-size: 12px;
+    line-height: 1.65;
 }
 .markdown-body :deep(pre code) {
     background: transparent;
@@ -137,14 +141,15 @@ onBeforeUnmount(() => {
 }
 
 .markdown-body :deep(blockquote) {
-    border-left: 3px solid #409EFF;
-    background: rgba(64, 158, 255, 0.06);
-    padding: 4px 12px;
-    color: #606266;
+    border-left: 3px solid var(--accent);
+    background: rgba(15, 138, 124, 0.05);
+    padding: 5px 12px;
+    color: var(--text-2);
+    border-radius: 0 6px 6px 0;
 }
 .markdown-body :deep(hr) {
     border: none;
-    border-top: 1px solid #dcdfe6;
+    border-top: 1px solid var(--line);
 }
 
 .markdown-body :deep(table) {
@@ -156,18 +161,19 @@ onBeforeUnmount(() => {
 }
 .markdown-body :deep(th),
 .markdown-body :deep(td) {
-    border: 1px solid #dcdfe6;
+    border: 1px solid var(--line);
     padding: 6px 10px;
     text-align: left;
 }
 .markdown-body :deep(th) {
-    background: #eef2f7;
-    font-weight: 600;
+    background: var(--surface-2);
+    font-weight: 650;
+    color: var(--text-2);
 }
 
 .markdown-body :deep(img) {
     max-width: 100%;
-    border-radius: 6px;
+    border-radius: 8px;
 }
 
 /* 流式生成时的闪烁光标 */
@@ -178,7 +184,7 @@ onBeforeUnmount(() => {
     height: 1em;
     margin-left: 2px;
     vertical-align: -0.15em;
-    background: #409EFF;
+    background: var(--accent);
     animation: md-cursor-blink 1s step-end infinite;
 }
 @keyframes md-cursor-blink {

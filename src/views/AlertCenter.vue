@@ -1,42 +1,49 @@
 <template>
-    <div class="page-alerts">
+    <div class="page-shell">
+        <header class="page-head">
+            <h1 class="page-title">告警中心</h1>
+            <div class="page-head-side">
+                <el-tag v-if="loadError" type="warning" effect="plain">刷新失败</el-tag>
+                <el-button :icon="Refresh" :loading="loading" @click="loadAll">刷新</el-button>
+            </div>
+        </header>
+
         <!-- 统计概览 -->
         <div class="stat-row">
             <div class="card-wrapper stat-card">
-                <span class="stat-label">活跃告警</span>
-                <span class="stat-value danger">{{ activeAlerts.length }}</span>
-                <span class="stat-hint">持续中，待恢复</span>
+                <div class="stat-top">
+                    <span class="stat-label">活跃告警</span>
+                    <span class="stat-icon is-warning"><el-icon size="17"><Bell /></el-icon></span>
+                </div>
+                <span class="stat-value warning">{{ activeAlerts.length }}</span>
             </div>
             <div class="card-wrapper stat-card">
-                <span class="stat-label">已升级</span>
-                <span class="stat-value warning">{{ escalatedAlerts.length }}</span>
-                <span class="stat-hint">超过 {{ escalationMinutes }} 分钟</span>
+                <div class="stat-top">
+                    <span class="stat-label">已升级</span>
+                    <span class="stat-icon is-danger"><el-icon size="17"><WarningFilled /></el-icon></span>
+                </div>
+                <span class="stat-value danger">{{ escalatedAlerts.length }}</span>
             </div>
             <div class="card-wrapper stat-card">
-                <span class="stat-label">Agent 决策</span>
+                <div class="stat-top">
+                    <span class="stat-label">Agent 决策</span>
+                    <span class="stat-icon"><el-icon size="17"><Cpu /></el-icon></span>
+                </div>
                 <span class="stat-value primary">{{ decisions.length }}</span>
-                <span class="stat-hint">最近 {{ decisionLimit }} 条</span>
-            </div>
-            <div class="card-wrapper stat-card">
-                <span class="stat-label">最近刷新</span>
-                <span class="stat-value small">{{ lastRefresh }}</span>
-                <span class="stat-hint">
-                    <span v-if="loadError" class="error-text">{{ loadError }}</span>
-                    <span v-else>每 30 秒自动刷新</span>
-                </span>
             </div>
         </div>
 
         <!-- 明细 -->
         <div class="card-wrapper detail-card">
             <div class="card-header-row">
-                <span class="card-title">告警与决策中心</span>
+                <h2 class="card-title">告警明细</h2>
                 <div class="header-actions">
                     <el-input
                         v-model="pondFilter"
-                        placeholder="按鱼塘筛选，如 pond1"
+                        placeholder="按鱼塘筛选"
                         size="small"
                         clearable
+                        :prefix-icon="Search"
                         style="width: 200px;"
                         @change="loadAll"
                     />
@@ -55,9 +62,18 @@
                         <el-table-column type="expand">
                             <template #default="{ row }">
                                 <div class="expand-block">
-                                    <p><strong>Agent 分析：</strong>{{ row.agent_decision || '暂无决策记录' }}</p>
-                                    <p><strong>执行动作：</strong>{{ formatAction(row.agent_action) }}</p>
-                                    <p><strong>告警原始类型：</strong>{{ row.alert_type }}</p>
+                                    <div class="expand-item">
+                                        <span>Agent 分析</span>
+                                        <p>{{ row.agent_decision || '暂无决策记录' }}</p>
+                                    </div>
+                                    <div class="expand-item">
+                                        <span>执行动作</span>
+                                        <p>{{ formatCommandType(row.agent_action) }}</p>
+                                    </div>
+                                    <div class="expand-item">
+                                        <span>告警原始类型</span>
+                                        <p class="mono">{{ row.alert_type }}</p>
+                                    </div>
                                 </div>
                             </template>
                         </el-table-column>
@@ -107,8 +123,14 @@
                         <el-table-column type="expand">
                             <template #default="{ row }">
                                 <div class="expand-block">
-                                    <p><strong>Agent 分析：</strong>{{ row.agent_decision || '暂无决策记录' }}</p>
-                                    <p><strong>执行动作：</strong>{{ formatAction(row.agent_action) }}</p>
+                                    <div class="expand-item">
+                                        <span>Agent 分析</span>
+                                        <p>{{ row.agent_decision || '暂无决策记录' }}</p>
+                                    </div>
+                                    <div class="expand-item">
+                                        <span>执行动作</span>
+                                        <p>{{ formatCommandType(row.agent_action) }}</p>
+                                    </div>
                                 </div>
                             </template>
                         </el-table-column>
@@ -145,43 +167,14 @@
                 </el-tab-pane>
 
                 <el-tab-pane :label="`Agent 决策记录 (${decisions.length})`" name="decisions">
-                    <el-table
-                        :data="decisions"
-                        v-loading="loading"
+                    <DecisionRecordsTable
+                        :decisions="decisions"
+                        :loading="loading"
                         empty-text="暂无决策记录"
-                        style="width: 100%"
-                    >
-                        <el-table-column label="时间" width="180">
-                            <template #default="{ row }">{{ formatTime(row.ts) }}</template>
-                        </el-table-column>
-                        <el-table-column label="指令" min-width="130">
-                            <template #default="{ row }">
-                                <span class="mono">{{ row.command_type }}</span>
-                            </template>
-                        </el-table-column>
-                        <el-table-column label="来源" width="100">
-                            <template #default="{ row }">
-                                <el-tag size="small" :type="row.trigger_source === 'manual' ? 'info' : 'primary'">
-                                    {{ row.trigger_source === 'manual' ? '人工' : 'Agent' }}
-                                </el-tag>
-                            </template>
-                        </el-table-column>
-                        <el-table-column label="关联告警" min-width="140">
-                            <template #default="{ row }">
-                                {{ formatAlertType(row.alert_type || row.trigger_alert_id) }}
-                            </template>
-                        </el-table-column>
-                        <el-table-column label="结果" width="120">
-                            <template #default="{ row }">
-                                <el-tag size="small" :type="commandStatusType(row.status)">
-                                    {{ commandStatusLabel(row.status) }}
-                                </el-tag>
-                            </template>
-                        </el-table-column>
-                        <el-table-column label="决策分析" min-width="260" show-overflow-tooltip>
-                            <template #default="{ row }">{{ row.agent_decision || '--' }}</template>
-                        </el-table-column>
-                    </el-table>
+                        :show-result="false"
+                        show-decision
+                        status-title="结果"
+                    />
                 </el-tab-pane>
             </el-tabs>
         </div>
@@ -190,12 +183,16 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
+import { Bell, Cpu, Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
 import {
     fetchActiveAlerts,
     fetchEscalatedAlerts,
     fetchAgentDecisions
 } from '@/services/api'
 import { dataStore } from '@/stores/dataStore'
+import DecisionRecordsTable from '@/components/DecisionRecordsTable.vue'
+import { formatAlertType, formatCommandType } from '@/utils/labels'
+import { formatNumber, formatTime } from '@/utils/format'
 
 const activeTab = ref('active')
 const activeAlerts = ref([])
@@ -203,69 +200,9 @@ const escalatedAlerts = ref([])
 const decisions = ref([])
 const loading = ref(false)
 const loadError = ref('')
-const lastRefresh = ref('--:--:--')
 const pondFilter = ref('')
 
 const decisionLimit = 20
-const escalationMinutes = 60
-
-const SENSOR_LABELS = {
-    temperature: '水温',
-    ph_value: 'pH',
-    dissolved_oxygen: '溶解氧',
-    ammonia_nitrogen: '氨氮',
-    nitrite: '亚硝酸盐',
-    ts_value: '浊度',
-    water_level: '水位'
-}
-
-/**
- * 把后端 alert_type 转成可读中文
- * 支持 {sensor}_low / _high / _low_warning / _high_warning / _trend_rising / _trend_falling
- */
-function formatAlertType(type) {
-    if (!type) return '--'
-    if (type === 'effect_check_failed') return '指令效果未达标'
-
-    let m = type.match(/^(.+?)_(low|high)_warning$/)
-    if (m) {
-        return `${SENSOR_LABELS[m[1]] || m[1]}${m[2] === 'low' ? '偏低' : '偏高'}（预警）`
-    }
-    m = type.match(/^(.+?)_trend_(rising|falling)$/)
-    if (m) {
-        return `${SENSOR_LABELS[m[1]] || m[1]}持续${m[2] === 'rising' ? '上升' : '下降'}（趋势）`
-    }
-    m = type.match(/^(.+?)_(low|high)$/)
-    if (m) {
-        return `${SENSOR_LABELS[m[1]] || m[1]}${m[2] === 'low' ? '过低' : '过高'}`
-    }
-    return type
-}
-
-function formatAction(action) {
-    const actionLabels = {
-        start_aerator: '开启增氧机',
-        stop_aerator: '关闭增氧机',
-        start_pump: '开启水泵',
-        stop_pump: '关闭水泵',
-        start_feeder: '开启投饵机',
-        stop_feeder: '关闭投饵机',
-        alert_human: '转人工处理',
-        no_action: '无需处理'
-    }
-    return actionLabels[action] || action || '--'
-}
-
-function formatNumber(val) {
-    if (val === null || val === undefined || Number.isNaN(Number(val))) return '--'
-    const num = Number(val)
-    return Number.isInteger(num) ? String(num) : num.toFixed(2)
-}
-
-function formatTime(value) {
-    if (!value) return '--'
-    return String(value).replace('T', ' ').slice(0, 19)
-}
 
 function formatDuration(minutes) {
     const m = Number(minutes) || 0
@@ -289,18 +226,6 @@ function statusLabel(status) {
 
 function statusTagType(status) {
     return { active: 'warning', escalated: 'danger', resolved: 'success' }[status] || 'info'
-}
-
-function commandStatusLabel(status) {
-    return {
-        executed: '已执行',
-        pending_approval: '待确认',
-        failed: '失败'
-    }[status] || status || '--'
-}
-
-function commandStatusType(status) {
-    return { executed: 'success', pending_approval: 'warning', failed: 'danger' }[status] || 'info'
 }
 
 /**
@@ -330,7 +255,6 @@ async function loadAll() {
         if (!activeRes.success || !escalatedRes.success) {
             loadError.value = activeRes.message || escalatedRes.message || '部分数据加载失败'
         }
-        lastRefresh.value = new Date().toTimeString().slice(0, 8)
     } finally {
         loading.value = false
     }
@@ -350,105 +274,68 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.page-alerts {
-    width: 96%;
-    max-width: 1920px;
-    margin: 0 auto;
-    padding-bottom: 40px;
-}
-
 .stat-row {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 20px;
-    margin-bottom: 20px;
-}
-
-.stat-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-height: 120px;
-    justify-content: center;
-}
-
-.stat-label {
-    font-size: 15px;
-    color: #606266;
-    font-weight: 500;
-}
-
-.stat-value {
-    font-size: 34px;
-    font-weight: 700;
-    color: #303133;
-    line-height: 1.1;
-}
-
-.stat-value.small {
-    font-size: 24px;
-    color: #409EFF;
-}
-
-.stat-value.danger { color: #F56C6C; }
-.stat-value.warning { color: #E6A23C; }
-.stat-value.primary { color: #409EFF; }
-
-.stat-hint {
-    font-size: 12px;
-    color: #909399;
-}
-
-.error-text {
-    color: #E6A23C;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .detail-card {
     min-height: 420px;
 }
 
-.card-header-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-    gap: 12px;
-    flex-wrap: wrap;
-}
-
 .header-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .expand-block {
-    padding: 12px 20px;
-    background: #f5f7fa;
-    border-radius: 6px;
-    line-height: 1.9;
-    font-size: 13px;
-    color: #606266;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+    padding: 14px 18px;
+    background: var(--surface-2);
+    border-radius: 12px;
+    margin: 2px 0 6px;
+}
+.expand-item span {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text-3);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+.expand-item p {
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.7;
+    word-break: break-word;
 }
 
 .alert-name {
-    font-weight: 600;
-    color: #303133;
-}
-
-.mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 13px;
+    font-weight: 650;
+    color: var(--text);
 }
 
 .danger-text {
-    color: #F56C6C;
+    color: var(--danger);
     font-weight: 600;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 760px) {
+    .header-actions {
+        width: 100%;
+    }
+    .header-actions :deep(.el-input) {
+        flex: 1;
+        width: auto !important;
+    }
+}
+
+@media (max-width: 640px) {
     .stat-row {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: 1fr;
     }
 }
 </style>

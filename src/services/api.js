@@ -7,6 +7,11 @@
  * 3. 所有函数都不抛异常，返回 { success, data, message } 结构，便于组件统一处理
  */
 
+import { METRIC_FIELD_MAP } from '../utils/metrics'
+
+// 兼容旧导入路径：指标元数据的唯一来源已迁到 utils/metrics.js
+export { METRIC_FIELD_MAP, METRIC_UNIT_MAP } from '../utils/metrics'
+
 // 未配置环境变量时回退本地开发地址；显式配置为空字符串表示走同源（需自行配置反向代理）
 const ENV_BASE_URL = import.meta.env.VITE_API_BASE_URL
 const BASE_URL = (
@@ -58,30 +63,6 @@ export function clearAuthSession() {
     localStorage.removeItem(USER_KEY)
     // 会话与用户绑定，退出登录必须一并清除，避免换账号后串用上下文
     localStorage.removeItem(CHAT_SESSION_KEY)
-}
-
-/**
- * 指标字段映射：前端展示名 → 后端 sensor_data 字段名
- */
-export const METRIC_FIELD_MAP = {
-    '水温': 'temperature',
-    '溶解氧（DO）': 'dissolved_oxygen',
-    'pH 值': 'ph_value',
-    '氨氮': 'ammonia_nitrogen',
-    '亚硝酸盐': 'nitrite',
-    '浊度': 'ts_value',
-    '水位': 'water_level'
-}
-
-/** 各指标单位 */
-export const METRIC_UNIT_MAP = {
-    '水温': '℃',
-    '溶解氧（DO）': 'mg/L',
-    'pH 值': '',
-    '氨氮': 'mg/L',
-    '亚硝酸盐': 'mg/L',
-    '浊度': 'NTU',
-    '水位': 'm'
 }
 
 /**
@@ -213,7 +194,7 @@ export async function changePassword(oldPassword, newPassword) {
 // ---------- 传感器数据 ----------
 
 /**
- * 获取传感器数据（后端优先返回最近 1 分钟，无数据回退最近 10 条）
+ * 获取传感器数据（后端优先返回最近 2 分钟内的最近 20 条）
  * @param {string} pondId
  * @param {string} deviceId
  */
@@ -247,7 +228,8 @@ export async function fetchLatestEnvData(pondId = 'pond1', deviceId = '') {
             nitrite: latest.nitrite ?? null,
             turbidity: latest.ts_value ?? null,
             waterLevel: latest.water_level ?? null,
-            currentTime: latest.ts ? String(latest.ts).slice(11, 16) : '--:--'
+            // 采集时间精确到秒，与趋势图时间轴保持一致
+            currentTime: latest.ts ? String(latest.ts).replace('T', ' ').slice(11, 19) : '--:--:--'
         }
         saveToCache(cacheKey, envPatch)
         return { success: true, data: envPatch }
@@ -284,13 +266,13 @@ export async function fetchPredictData(metric, pondId = 'pond1', deviceId = '') 
         if (cached) {
             return { data: cached, fromCache: true, error: '后端暂无新数据，使用缓存' }
         }
-        return { data: { xAxis: [], values: [] }, fromCache: false, error: '暂无该指标数据' }
+        return { data: { points: [], xAxis: [], values: [] }, fromCache: false, error: '暂无该指标数据' }
     } catch (err) {
         console.error(`[API 请求失败] ${metric}:`, err.message)
         if (cached) {
             return { data: cached, fromCache: true, error: '网络异常，使用本地缓存' }
         }
-        return { data: { xAxis: [], values: [] }, fromCache: false, error: '服务器不可达且无缓存' }
+        return { data: { points: [], xAxis: [], values: [] }, fromCache: false, error: '服务器不可达且无缓存' }
     }
 }
 
@@ -447,13 +429,15 @@ function parseSseFrame(frame) {
  * @param {string} message
  * @param {string} sessionId
  * @param {{signal?: AbortSignal, onMeta?: Function, onDelta?: Function,
- *          onError?: Function, onDone?: Function}} handlers
+ *          onTool?: Function, onError?: Function, onDone?: Function,
+ *          enableWeb?: boolean}} handlers
  * @returns {Promise<{success: boolean}>} 是否收到后端的结束标记
  */
 export async function chatAgentStream(message, sessionId, handlers = {}) {
-    const { signal, onMeta, onDelta, onError, onDone } = handlers
+    const { signal, onMeta, onDelta, onTool, onError, onDone, enableWeb } = handlers
     const body = { message }
     if (sessionId) body.session_id = sessionId
+    if (enableWeb) body.enable_web = true
 
     const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
     const token = getAuthToken()
@@ -495,6 +479,7 @@ export async function chatAgentStream(message, sessionId, handlers = {}) {
         if (!parsed) return
         const { event, data } = parsed
         if (event === 'meta') onMeta?.(data.sources ?? [])
+        else if (event === 'tool') onTool?.(data)
         else if (event === 'delta' && data.content) onDelta?.(data.content)
         else if (event === 'error') onError?.(data.message ?? '生成失败')
         else if (event === 'done') {
@@ -672,26 +657,29 @@ export async function sendDeviceCommand(deviceIdentifier, payload) {
 // ---------- 工具函数 ----------
 
 /**
- * 从原始数据中提取指定指标的时序数据（过滤 null）
+ * 从原始数据中提取指定指标的时序数据
+ * 保留原始时间戳，由 chart 工具统一切成 20 个点并格式化为秒级标签
  * @param {Array} sortedData - 已按时间倒序排列的数据
  * @param {string} metric - 前端展示名
  */
 function extractMetricSeries(sortedData, metric) {
     const field = METRIC_FIELD_MAP[metric]
-    if (!field) return { xAxis: [], values: [] }
+    if (!field) return { points: [], xAxis: [], values: [] }
 
-    const xAxis = []
-    const values = []
     // 转为时间正序
     const ascending = [...sortedData].reverse()
+    const points = []
     ascending.forEach(item => {
         const val = item[field]
-        if (val !== null && val !== undefined) {
-            xAxis.push(item.ts ? String(item.ts).slice(0, 16) : '')
-            values.push(val)
-        }
+        if (val === null || val === undefined) return
+        points.push({ ts: item.ts, value: val })
     })
-    return { xAxis, values }
+
+    return {
+        points,
+        xAxis: points.map(point => String(point.ts || '').replace('T', ' ').slice(11, 19)),
+        values: points.map(point => point.value)
+    }
 }
 
 function getFromCache(key) {

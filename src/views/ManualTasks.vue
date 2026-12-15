@@ -1,42 +1,48 @@
 <template>
-    <div class="page-tasks">
+    <div class="page-shell">
+        <header class="page-head">
+            <h1 class="page-title">人工工单</h1>
+            <div class="page-head-side">
+                <el-tag v-if="loadError" type="warning" effect="plain">刷新失败</el-tag>
+                <el-button :icon="Refresh" :loading="loading" @click="loadTasks">刷新</el-button>
+            </div>
+        </header>
+
         <!-- 统计概览 -->
         <div class="stat-row">
             <div class="card-wrapper stat-card">
-                <span class="stat-label">待处理</span>
+                <div class="stat-top">
+                    <span class="stat-label">待处理</span>
+                    <span class="stat-icon is-danger"><el-icon size="17"><Tickets /></el-icon></span>
+                </div>
                 <span class="stat-value danger">{{ statusCount.pending }}</span>
-                <span class="stat-hint">需要人工介入</span>
             </div>
             <div class="card-wrapper stat-card">
-                <span class="stat-label">处理中</span>
+                <div class="stat-top">
+                    <span class="stat-label">处理中</span>
+                    <span class="stat-icon is-warning"><el-icon size="17"><Timer /></el-icon></span>
+                </div>
                 <span class="stat-value warning">{{ statusCount.processing }}</span>
-                <span class="stat-hint">已认领，尚未关闭</span>
             </div>
             <div class="card-wrapper stat-card">
-                <span class="stat-label">已解决</span>
+                <div class="stat-top">
+                    <span class="stat-label">已解决</span>
+                    <span class="stat-icon is-success"><el-icon size="17"><CircleCheck /></el-icon></span>
+                </div>
                 <span class="stat-value success">{{ statusCount.resolved }}</span>
-                <span class="stat-hint">处理完成</span>
-            </div>
-            <div class="card-wrapper stat-card">
-                <span class="stat-label">最近刷新</span>
-                <span class="stat-value small">{{ lastRefresh }}</span>
-                <span class="stat-hint">
-                    <span v-if="loadError" class="error-text">{{ loadError }}</span>
-                    <span v-else>每 30 秒自动刷新</span>
-                </span>
             </div>
         </div>
 
         <div class="card-wrapper detail-card">
             <div class="card-header-row">
-                <span class="card-title">人工工单</span>
+                <h2 class="card-title">工单列表</h2>
                 <div class="header-actions">
                     <el-select
                         v-model="statusFilter"
                         placeholder="全部状态"
                         size="small"
                         clearable
-                        style="width: 140px;"
+                        style="width: 130px;"
                         @change="loadTasks"
                     >
                         <el-option label="待处理" value="pending" />
@@ -45,9 +51,10 @@
                     </el-select>
                     <el-input
                         v-model="pondFilter"
-                        placeholder="鱼塘ID"
+                        placeholder="鱼塘 ID"
                         size="small"
                         clearable
+                        :prefix-icon="Search"
                         style="width: 140px;"
                         @change="loadTasks"
                     />
@@ -58,45 +65,46 @@
             <el-table
                 :data="tasks"
                 v-loading="loading"
-                empty-text="暂无工单。告警持续超过 60 分钟会自动生成工单"
+                empty-text="暂无工单"
                 style="width: 100%"
             >
-                <el-table-column prop="id" label="工单号" width="100" />
-                <el-table-column label="告警类型" min-width="150">
+                <el-table-column prop="id" label="工单号" width="84">
+                    <template #default="{ row }">
+                        <span class="mono task-id">#{{ row.id }}</span>
+                    </template>
+                </el-table-column>
+                <el-table-column label="告警类型" min-width="130">
                     <template #default="{ row }">
                         <span class="alert-name">{{ formatAlertType(row.alert_type) }}</span>
                     </template>
                 </el-table-column>
-                <el-table-column label="鱼塘" width="120">
+                <el-table-column label="鱼塘" width="92">
                     <template #default="{ row }">{{ row.pond_id }}</template>
                 </el-table-column>
-                <el-table-column label="异常值 / 阈值" width="150">
+                <el-table-column label="异常值 / 阈值" width="132">
                     <template #default="{ row }">
                         <span class="mono">
                             {{ formatNumber(row.alert_value) }} / {{ formatNumber(row.threshold_value) }}
                         </span>
                     </template>
                 </el-table-column>
-                <el-table-column label="异常开始" width="180">
-                    <template #default="{ row }">{{ formatTime(row.started_at) }}</template>
-                </el-table-column>
-                <el-table-column label="升级时间" width="180">
+                <el-table-column label="升级时间" width="172">
                     <template #default="{ row }">{{ formatTime(row.escalated_at) }}</template>
                 </el-table-column>
-                <el-table-column label="状态" width="110">
+                <el-table-column label="状态" width="96">
                     <template #default="{ row }">
                         <el-tag :type="statusTagType(row.status)" size="small">
                             {{ statusLabel(row.status) }}
                         </el-tag>
                     </template>
                 </el-table-column>
-                <el-table-column label="处理人" width="120">
+                <el-table-column label="处理人" width="96">
                     <template #default="{ row }">{{ row.handler || '--' }}</template>
                 </el-table-column>
-                <el-table-column label="备注" min-width="180" show-overflow-tooltip>
+                <el-table-column label="备注" min-width="140" show-overflow-tooltip>
                     <template #default="{ row }">{{ row.remark || '--' }}</template>
                 </el-table-column>
-                <el-table-column label="操作" width="180" fixed="right">
+                <el-table-column label="操作" width="166" fixed="right">
                     <template #default="{ row }">
                         <el-button
                             v-if="row.status === 'pending'"
@@ -143,7 +151,7 @@
                         v-model="form.remark"
                         type="textarea"
                         :rows="3"
-                        placeholder="如：已现场增开增氧机，溶解氧回升至 5.2mg/L"
+                        placeholder="填写处理情况"
                     />
                 </el-form-item>
             </el-form>
@@ -160,17 +168,19 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { CircleCheck, Refresh, Search, Tickets, Timer } from '@element-plus/icons-vue'
 import {
     fetchManualTasks,
     processManualTask,
     resolveManualTask
 } from '@/services/api'
+import { formatAlertType } from '@/utils/labels'
+import { formatNumber, formatTime } from '@/utils/format'
 
 const tasks = ref([])
 const loading = ref(false)
 const submitting = ref(false)
 const loadError = ref('')
-const lastRefresh = ref('--:--:--')
 const statusFilter = ref('')
 const pondFilter = ref('')
 
@@ -179,16 +189,6 @@ const dialogMode = ref('process')
 const currentTask = ref(null)
 const form = reactive({ handler: 'admin', remark: '' })
 
-const SENSOR_LABELS = {
-    temperature: '水温',
-    ph_value: 'pH',
-    dissolved_oxygen: '溶解氧',
-    ammonia_nitrogen: '氨氮',
-    nitrite: '亚硝酸盐',
-    ts_value: '浊度',
-    water_level: '水位'
-}
-
 const statusCount = computed(() => {
     const result = { pending: 0, processing: 0, resolved: 0 }
     tasks.value.forEach(task => {
@@ -196,30 +196,6 @@ const statusCount = computed(() => {
     })
     return result
 })
-
-function formatAlertType(type) {
-    if (!type) return '--'
-    if (type === 'effect_check_failed') return '指令效果未达标'
-
-    let m = type.match(/^(.+?)_(low|high)_warning$/)
-    if (m) return `${SENSOR_LABELS[m[1]] || m[1]}${m[2] === 'low' ? '偏低' : '偏高'}（预警）`
-    m = type.match(/^(.+?)_trend_(rising|falling)$/)
-    if (m) return `${SENSOR_LABELS[m[1]] || m[1]}持续${m[2] === 'rising' ? '上升' : '下降'}（趋势）`
-    m = type.match(/^(.+?)_(low|high)$/)
-    if (m) return `${SENSOR_LABELS[m[1]] || m[1]}${m[2] === 'low' ? '过低' : '过高'}`
-    return type
-}
-
-function formatNumber(val) {
-    if (val === null || val === undefined || Number.isNaN(Number(val))) return '--'
-    const num = Number(val)
-    return Number.isInteger(num) ? String(num) : num.toFixed(2)
-}
-
-function formatTime(value) {
-    if (!value) return '--'
-    return String(value).replace('T', ' ').slice(0, 19)
-}
 
 function statusLabel(status) {
     return { pending: '待处理', processing: '处理中', resolved: '已解决' }[status] || status || '--'
@@ -239,7 +215,6 @@ async function loadTasks() {
         })
         tasks.value = result.success ? result.data : []
         if (!result.success) loadError.value = result.message || '工单加载失败'
-        lastRefresh.value = new Date().toTimeString().slice(0, 8)
     } finally {
         loading.value = false
     }
@@ -293,91 +268,44 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.page-tasks {
-    width: 96%;
-    max-width: 1920px;
-    margin: 0 auto;
-    padding-bottom: 40px;
-}
-
 .stat-row {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 20px;
-    margin-bottom: 20px;
-}
-
-.stat-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-height: 120px;
-    justify-content: center;
-}
-
-.stat-label {
-    font-size: 15px;
-    color: #606266;
-    font-weight: 500;
-}
-
-.stat-value {
-    font-size: 34px;
-    font-weight: 700;
-    line-height: 1.1;
-    color: #303133;
-}
-
-.stat-value.small {
-    font-size: 24px;
-    color: #409EFF;
-}
-
-.stat-value.danger { color: #F56C6C; }
-.stat-value.warning { color: #E6A23C; }
-.stat-value.success { color: #67C23A; }
-
-.stat-hint {
-    font-size: 12px;
-    color: #909399;
-}
-
-.error-text {
-    color: #E6A23C;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .detail-card {
     min-height: 420px;
 }
 
-.card-header-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-    gap: 12px;
-    flex-wrap: wrap;
-}
-
 .header-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.task-id {
+    color: var(--accent-strong);
+    font-weight: 600;
 }
 
 .alert-name {
-    font-weight: 600;
-    color: #303133;
+    font-weight: 650;
+    color: var(--text);
 }
 
-.mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 13px;
+@media (max-width: 760px) {
+    .header-actions {
+        width: 100%;
+    }
+    .header-actions :deep(.el-input) {
+        flex: 1;
+        width: auto !important;
+    }
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 640px) {
     .stat-row {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: 1fr;
     }
 }
 </style>

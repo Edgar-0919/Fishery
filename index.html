@@ -3,19 +3,56 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>水产养殖智能监控系统</title>
+    <meta name="theme-color" content="#0a1f1b">
+    <link rel="icon" type="image/png" sizes="128x128" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+    <title>智慧渔业养殖管理系统</title>
     <style>
-        /* 全局基础样式 */
         :root {
-            --primary: #87CEEB;
-            --white: #FFFFFF;
-            --btn-blue: #409EFF;
-            --danger: #F56C6C;
-            --success: #67C23A;
-            --warning: #E6A23C;
-            --nav-btn-bg: #6ab8e6;
-            --card-radius: 8px;
-            --bg-gradient: linear-gradient(180deg, #b3e0f5 0%, #cce7f5 100%);
+            /* 品牌色板 */
+            --ink: #0a1f1b;
+            --ink-2: #14332d;
+            --ink-3: #1d443c;
+            --text: #132521;
+            --text-2: #546762;
+            --text-3: #64756f;
+            --line: #e1e9e6;
+            --line-strong: #cfdad6;
+            --surface: #ffffff;
+            --surface-2: #f7faf9;
+            --surface-3: #f1f6f4;
+            --canvas: #edf3f1;
+            --accent: #0f8a7c;
+            --accent-strong: #0b6f64;
+            --accent-soft: #e3f2ef;
+            --accent-ink: #073c36;
+            --cyan: #1496a4;
+            --success: #2f9e6a;
+            --warning: #c8841c;
+            --danger: #c24b42;
+            --info: #5b7f8a;
+
+            /* 圆角与阴影 */
+            --radius-xl: 22px;
+            --radius-lg: 18px;
+            --radius-md: 12px;
+            --radius-sm: 8px;
+            --shadow-card: 0 1px 2px rgba(8, 36, 32, 0.04), 0 18px 40px -28px rgba(8, 36, 32, 0.35);
+            --shadow-float: 0 24px 60px -24px rgba(8, 36, 32, 0.45);
+
+            /* 旧变量保留，避免历史样式引用断链 */
+            --primary: #0f8a7c;
+            --white: #ffffff;
+            --btn-blue: #0f8a7c;
+            --nav-btn-bg: #0f8a7c;
+            --card-radius: var(--radius-lg);
+            --bg-gradient: radial-gradient(1200px 620px at 6% -12%, rgba(15, 138, 124, 0.12), transparent 62%),
+                radial-gradient(980px 560px at 102% 2%, rgba(20, 150, 164, 0.1), transparent 58%),
+                linear-gradient(180deg, #f3f8f6 0%, #edf3f1 48%, #eaf1ee 100%);
+
+            --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+            --font-mono: "SFMono-Regular", ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
         }
 
         * {
@@ -24,12 +61,20 @@
             box-sizing: border-box;
         }
 
+        html {
+            color-scheme: light;
+            -webkit-text-size-adjust: 100%;
+        }
+
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            font-family: var(--font-sans);
+            color: var(--text);
             background: var(--bg-gradient);
+            background-attachment: fixed;
             min-height: 100vh;
             -webkit-font-smoothing: antialiased;
             -moz-osx-font-smoothing: grayscale;
+            font-feature-settings: "tnum" 1;
         }
 
         #app {
@@ -37,50 +82,47 @@
             min-height: 100vh;
         }
 
-        /* 全局卡片样式 */
-        .card-wrapper {
-            background: rgba(255, 255, 255, 0.85);
-            border-radius: 8px;
-            box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
-            padding: 20px;
-            backdrop-filter: blur(4px);
+        button,
+        input,
+        textarea,
+        select {
+            font-family: inherit;
         }
 
-        /* 全局数据小卡片 */
-        .data-mini-card {
-            background: #b3e0f5;
-            border-radius: 8px;
-            padding: 15px;
-            text-align: center;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
+        a {
+            color: inherit;
+            text-decoration: none;
         }
 
-        /* 滚动条美化 */
+        ::selection {
+            background: rgba(15, 138, 124, 0.2);
+            color: var(--accent-ink);
+        }
+
         ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
+            width: 8px;
+            height: 8px;
         }
         ::-webkit-scrollbar-track {
             background: transparent;
         }
         ::-webkit-scrollbar-thumb {
-            background: #c0c0c0;
-            border-radius: 3px;
+            background: #c6d4cf;
+            border-radius: 999px;
+            border: 2px solid transparent;
+            background-clip: content-box;
         }
         ::-webkit-scrollbar-thumb:hover {
-            background: #a0a0a0;
+            background: #a7b9b3;
+            background-clip: content-box;
         }
 
-        /* 链接悬停效果 */
         .hover-link {
             cursor: pointer;
-            transition: color 0.3s ease;
+            transition: color 0.2s ease;
         }
         .hover-link:hover {
-            color: #409EFF !important;
+            color: var(--accent);
             text-decoration: underline;
         }
     </style>
