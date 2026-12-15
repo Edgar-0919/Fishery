@@ -10,6 +10,7 @@
 import logging
 import re
 import threading
+from contextlib import contextmanager
 
 import pymysql
 from dbutils.pooled_db import PooledDB
@@ -25,25 +26,6 @@ _POOL_MAX_CONNECTIONS = 10
 
 _pool: PooledDB | None = None
 _pool_lock = threading.Lock()
-
-
-def escape_sql_string(val) -> str:
-    """SQL 字符串转义：将单引号加倍（兼容保留）
-
-    外部输入现已统一使用 %s 参数化查询，本函数仅用于少数必须拼接字符串
-    的场景，不应作为防注入的主要手段。
-
-    Args:
-        val: 待转义的值，支持 str、int、float、None
-
-    Returns:
-        str: 转义后的字符串，None 返回 'NULL'
-    """
-    if val is None:
-        return "NULL"
-    if isinstance(val, (int, float)):
-        return str(val)
-    return str(val).replace("\\", "\\\\").replace("'", "''")
 
 
 def safe_identifier(value, max_length: int = 50) -> str:
@@ -88,6 +70,31 @@ def _get_pool() -> PooledDB:
     return _pool
 
 
+class DBConnectionError(Exception):
+    """连接池获取连接失败（与 SQL 执行失败区分，保持原有日志文案）"""
+
+
+@contextmanager
+def _connection():
+    """统一的连接生命周期：取连接 → 失败回滚 → 关闭"""
+    try:
+        conn = _get_pool().connection()
+    except Exception as exc:
+        logger.error(f"MySQL 获取连接失败: {exc}")
+        raise DBConnectionError(str(exc)) from exc
+
+    try:
+        yield conn
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def execute_mysql(sql: str, params=None) -> list[dict] | None:
     """执行 SQL 语句到 MySQL，返回 list[dict]
 
@@ -99,27 +106,18 @@ def execute_mysql(sql: str, params=None) -> list[dict] | None:
         list[dict]: 查询结果；写操作成功返回 None；失败返回 None
     """
     try:
-        conn = _get_pool().connection()
-    except Exception as exc:
-        logger.error(f"MySQL 获取连接失败: {exc}")
+        with _connection() as conn:
+            with conn.cursor(pymysql.cursors.DictCursor) as cursor:
+                cursor.execute(sql, params)
+                if cursor.description:
+                    return cursor.fetchall()
+                conn.commit()
+                return None
+    except DBConnectionError:
         return None
-
-    try:
-        with conn.cursor(pymysql.cursors.DictCursor) as cursor:
-            cursor.execute(sql, params)
-            if cursor.description:
-                return cursor.fetchall()
-            conn.commit()
-            return None
     except Exception as exc:
         logger.error(f"MySQL 执行失败: {exc} | SQL: {sql[:500]}")
-        try:
-            conn.rollback()
-        except Exception:
-            pass
         return None
-    finally:
-        conn.close()
 
 
 def execute_mysql_transaction(statements: list[tuple[str, tuple | list | None]]) -> bool:
@@ -135,27 +133,18 @@ def execute_mysql_transaction(statements: list[tuple[str, tuple | list | None]])
         bool: 是否全部执行并提交成功
     """
     try:
-        conn = _get_pool().connection()
-    except Exception as exc:
-        logger.error(f"MySQL 获取连接失败: {exc}")
+        with _connection() as conn:
+            conn.begin()
+            with conn.cursor() as cursor:
+                for sql, params in statements:
+                    cursor.execute(sql, params)
+            conn.commit()
+            return True
+    except DBConnectionError:
         return False
-
-    try:
-        conn.begin()
-        with conn.cursor() as cursor:
-            for sql, params in statements:
-                cursor.execute(sql, params)
-        conn.commit()
-        return True
     except Exception as exc:
         logger.error(f"MySQL 事务执行失败: {exc}")
-        try:
-            conn.rollback()
-        except Exception:
-            pass
         return False
-    finally:
-        conn.close()
 
 
 def execute_sql(sql: str, params=None, timeout=None) -> dict:
@@ -175,27 +164,18 @@ def execute_sql(sql: str, params=None, timeout=None) -> dict:
         dict: 成功 {"code":0,"column_meta":[...],"data":[...]}；
               失败 {"code":-1,"desc":...,"data":None}
     """
-    conn = None
     try:
-        conn = _get_pool().connection()
-        with conn.cursor() as cursor:
-            cursor.execute(sql, params)
-            if cursor.description:
-                rows = cursor.fetchall()
-                column_meta = [[desc[0], None] for desc in cursor.description]
-                data = [list(row) for row in rows]
-            else:
-                column_meta, data = [], []
-            conn.commit()
-            return {"code": 0, "column_meta": column_meta, "data": data}
+        with _connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(sql, params)
+                if cursor.description:
+                    rows = cursor.fetchall()
+                    column_meta = [[desc[0], None] for desc in cursor.description]
+                    data = [list(row) for row in rows]
+                else:
+                    column_meta, data = [], []
+                conn.commit()
+                return {"code": 0, "column_meta": column_meta, "data": data}
     except Exception as exc:
         logger.error("时序数据 SQL 执行失败: %s | SQL: %s", exc, sql[:500])
-        if conn is not None:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
         return {"code": -1, "desc": f"时序数据查询失败: {exc}", "data": None}
-    finally:
-        if conn is not None:
-            conn.close()

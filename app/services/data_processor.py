@@ -15,6 +15,7 @@ from typing import Optional
 
 from app.core.config import settings
 from app.core.db import execute_sql, execute_mysql
+from app.core.sensors import SENSOR_COLUMNS, SENSOR_FIELDS, SIMULATOR_FIELD_MAP
 from app.tools.detector import check
 
 logger = logging.getLogger(__name__)
@@ -215,15 +216,7 @@ class DataProcessor:
             logger.warning(f"设备未绑定: {device_id}")
             return
 
-        sensor_data_map = {
-            'temp': 'temperature',
-            'pH': 'ph_value',
-            'DO': 'dissolved_oxygen',
-            'NH3': 'ammonia_nitrogen',
-            'NO2': 'nitrite',
-            'TS': 'ts_value',
-            'WL': 'water_level',
-        }
+        sensor_data_map = SIMULATOR_FIELD_MAP
 
         collected: dict[str, float] = {}
         ts_ms = None
@@ -262,19 +255,14 @@ class DataProcessor:
         ts_v = collected.get('ts_value', 'NULL')
         wl = collected.get('water_level', 'NULL')
 
-        sql = """
+        sql = f"""
             INSERT INTO fishery.sensor_data
-            (ts, pond_id, device_id, product_id,
-             temperature, ph_value, dissolved_oxygen, ammonia_nitrogen,
-             nitrite, ts_value, water_level)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            (ts, pond_id, device_id, product_id, {SENSOR_COLUMNS})
+            VALUES (%s, %s, %s, %s, {', '.join(['%s'] * len(SENSOR_FIELDS))})
         """
         params = (
             ts_str, pond_id, device_id, product_id,
-            collected.get('temperature'), collected.get('ph_value'),
-            collected.get('dissolved_oxygen'), collected.get('ammonia_nitrogen'),
-            collected.get('nitrite'), collected.get('ts_value'),
-            collected.get('water_level'),
+            *(collected.get(field) for field in SENSOR_FIELDS),
         )
         execute_sql(sql, params)
         logger.info(
@@ -290,12 +278,20 @@ class DataProcessor:
             execute(pond_id, device_id, {
                 "action": emergency_result.action,
                 "params": emergency_result.params,
-                "reason": emergency_result.reason
+                "reason": emergency_result.reason,
+                # 已清洗的本次采样值：推送文案直接用，不再回查数据库
+                "sensor_data": collected,
+                # 转人工类紧急规则需要落人工工单，带上触发值与阈值
+                "alert_value": emergency_result.alert_value,
+                "threshold_value": emergency_result.threshold_value,
             }, f"{emergency_result.action}_emergency")
         else:
             for field_name, value in collected.items():
                 alert = self.check_alert(pond_id, device_id, field_name, value, ts_ns)
-                if alert and alert.severity == "critical":
+                if not alert:
+                    continue
+
+                if alert.severity == "critical":
                     from app.services.agent_pipeline import submit_decision_pipeline
                     submit_decision_pipeline(alert)
 

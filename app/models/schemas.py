@@ -7,6 +7,8 @@ class ChatRequest(BaseModel):
     message: str
     # 会话ID：为空时保持无状态单轮行为，传入后启用多轮上下文记忆
     session_id: str | None = None
+    # 显式要求联网检索：即便本地知识命中，也允许模型调用 web_search
+    enable_web: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -14,6 +16,8 @@ class ChatResponse(BaseModel):
     reply: str
     # RAG 检索到的参考知识来源列表（来源路径 + 相似度 + 内容片段）
     sources: list[dict] = []
+    # 回答是否因输出长度上限被截断（finish_reason == "length"），前端据此提示
+    truncated: bool = False
 
 
 class SimulatorData(BaseModel):

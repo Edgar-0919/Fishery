@@ -12,24 +12,13 @@ import logging
 from fastapi import APIRouter, Query
 
 from app.core.db import execute_mysql
+from app.core.labels import COMMAND_LABELS as _COMMAND_LABELS
 from app.models.schemas import DeviceCommandRequest
 from app.tools.executor import execute_with_check
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-# 指令类型的中文名称：接口 message 会直接展示在前端，不能回传英文原值
-_COMMAND_LABELS = {
-    "start_aerator": "启动增氧机",
-    "stop_aerator": "停止增氧机",
-    "start_pump": "启动水泵",
-    "stop_pump": "停止水泵",
-    "start_feeder": "启动投饵机",
-    "stop_feeder": "停止投饵机",
-    "alert_human": "转人工处理",
-    "no_action": "无动作",
-}
 
 
 def _command_label(command_type: str) -> str:

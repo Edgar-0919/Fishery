@@ -17,6 +17,8 @@
 
 在此之前，Agent 的「提议 → Guard → 执行器 → 指令登记」链路完整可演示，
 `UnwiredGateway` 明确表达「未接线」，`FakeGateway` 供本地联调与契约测试使用。
+
+当前生产链路不引用本模块；仅 ``tests/agent/test_chat_memory.py`` 作为契约测试使用。
 """
 
 from __future__ import annotations

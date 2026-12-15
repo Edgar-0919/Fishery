@@ -20,8 +20,8 @@ _INSERT_SQL = """
     INSERT INTO agent_runs
     (trace_id, pond_id, device_id, alert_type, mode, started_at, finished_at,
      steps, prompt_tokens, completion_tokens, latency_ms, outcome,
-     fallback_reason, proposals, rag_queries, final_actions, error)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+     fallback_reason, termination_reason, proposals, rag_queries, final_actions, error)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 
@@ -40,8 +40,8 @@ def write(run: AgentRun) -> None:
             row["trace_id"], row["pond_id"], row["device_id"], row["alert_type"],
             row["mode"], row["started_at"], row["finished_at"], row["steps"],
             row["prompt_tokens"], row["completion_tokens"], row["latency_ms"],
-            row["outcome"], row["fallback_reason"], row["proposals"],
-            row["rag_queries"], row["final_actions"], row["error"],
+            row["outcome"], row["fallback_reason"], row["termination_reason"],
+            row["proposals"], row["rag_queries"], row["final_actions"], row["error"],
         ))
     except Exception as exc:
         logger.warning("[Agent] 审计写库失败（不影响处置）trace=%s: %s", run.trace_id, exc)

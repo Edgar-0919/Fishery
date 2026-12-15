@@ -153,23 +153,3 @@ def get_current_user(
         )
 
     return {"username": username, "role": payload.get("role", "operator")}
-
-
-def require_admin(user: dict = Depends(get_current_user)) -> dict:
-    """FastAPI 依赖：要求管理员角色
-
-    Args:
-        user: 当前登录用户
-
-    Returns:
-        dict: 管理员用户信息
-
-    Raises:
-        HTTPException: 403 非管理员
-    """
-    if user.get("role") != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="该操作需要管理员权限",
-        )
-    return user

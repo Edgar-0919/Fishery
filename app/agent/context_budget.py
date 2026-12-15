@@ -120,16 +120,59 @@ def compact_alert_context(context: dict, max_chars: int | None = None) -> str:
     payload: dict[str, Any] = dict(context)
 
     def dumps(data: dict) -> str:
-        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        # default=str：DECIMAL / datetime 等驱动返回类型不能直接序列化
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
 
     text = dumps(payload)
+
+    # 兼容旧结构：若仍有原始采样点，先等间隔降采样（保留整体趋势）
     history = list(payload.get("history_10min") or [])
     while len(history) > 1 and len(text) > budget:
         history = history[::2]
         payload["history_10min"] = history
         text = dumps(payload)
-    if len(text) > budget:
+    if payload.get("history_10min"):
         payload["history_10min"] = []
+        text = dumps(payload)
+
+    # 按「信息密度从低到高」逐级裁剪，避免直接硬截断产生非法 JSON
+    if len(text) > budget and payload.get("recent_commands"):
+        payload["recent_commands"] = []
+        text = dumps(payload)
+
+    if len(text) > budget and payload.get("active_alerts"):
+        payload["active_alerts"] = payload["active_alerts"][:3]
+        text = dumps(payload)
+
+    if len(text) > budget and payload.get("devices"):
+        # 设备明细只留运行状态，丢掉最近指令
+        payload["devices"] = {
+            name: {"status": item.get("status", "")}
+            for name, item in (payload.get("devices") or {}).items()
+        }
+        text = dumps(payload)
+
+    if len(text) > budget:
+        # 指标摘要：非告警指标只留当前值，告警指标保留完整窗口
+        alert_metric = str(payload.get("sensor_type") or "")
+        metrics = payload.get("metrics") or {}
+        payload["metrics"] = {
+            name: item if name == alert_metric else {"current": item.get("current")}
+            for name, item in metrics.items()
+        }
+        text = dumps(payload)
+
+    if len(text) > budget:
+        # 最后一档：每个指标只保留最短窗口的统计
+        metrics = payload.get("metrics") or {}
+        for item in metrics.values():
+            windows = item.get("windows") or {}
+            if windows:
+                shortest = min(windows, key=lambda key: int(str(key).rstrip("m") or 0))
+                item["windows"] = {shortest: windows[shortest]}
+        text = dumps(payload)
+
+    if len(text) > budget:
         payload["_context_truncated"] = True
         text = dumps(payload)
     if len(text) > budget:

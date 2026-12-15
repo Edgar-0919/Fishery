@@ -45,6 +45,18 @@ class ActionProposal(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     reason: str = ""
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    # 辅助操作建议：换水、减料、增开底增氧等。
+    # 只随推送文案下发，永远不进 ALLOWED_ACTIONS、不进执行器。
+    auxiliary_actions: list[str] = Field(default_factory=list)
+    # 复测建议：如「30 分钟后复测溶解氧」
+    follow_up: str = ""
+
+    @field_validator("auxiliary_actions")
+    @classmethod
+    def _check_auxiliary(cls, value: list) -> list:
+        """限制条数与单条长度：这些文本会进入推送与审计，不能无限长"""
+        cleaned = [str(item).strip() for item in value if str(item).strip()]
+        return [item[:120] for item in cleaned[:5]]
 
     @field_validator("params")
     @classmethod
@@ -80,6 +92,11 @@ class AgentState:
     steps: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    # 链路追踪 ID：与 AgentRun.trace_id 相同，供 tools.py 打日志时串联
+    trace_id: str = ""
+    # 循环终止原因：proposed / no_tool_calls / steps_exhausted / timeout / token_budget
+    # 只有这个字段能区分「跑满上限被掐断」和「模型自己收手」
+    termination_reason: str = ""
 
 
 @dataclass
@@ -99,6 +116,8 @@ class AgentRun:
     latency_ms: int = 0
     outcome: str = "pending"  # executed / blocked / fallback / stale / superseded / dry_run / error / skipped
     fallback_reason: str = ""
+    # 循环终止原因，与 state.termination_reason 一致；成功路径也会写，便于统计轮数分布
+    termination_reason: str = ""
     proposals: list[dict] = field(default_factory=list)
     rag_queries: list[dict] = field(default_factory=list)
     final_actions: list[dict] = field(default_factory=list)
@@ -121,6 +140,7 @@ class AgentRun:
             self.steps = state.steps
             self.prompt_tokens = state.input_tokens
             self.completion_tokens = state.output_tokens
+            self.termination_reason = state.termination_reason
 
     def to_row(self) -> dict:
         """转成 agent_runs 表的字段字典（JSON 列序列化为字符串）"""
@@ -138,6 +158,7 @@ class AgentRun:
             "latency_ms": self.latency_ms,
             "outcome": self.outcome,
             "fallback_reason": self.fallback_reason[:255],
+            "termination_reason": self.termination_reason[:30],
             "proposals": json.dumps(self.proposals, ensure_ascii=False),
             "rag_queries": json.dumps(self.rag_queries, ensure_ascii=False),
             "final_actions": json.dumps(self.final_actions, ensure_ascii=False),

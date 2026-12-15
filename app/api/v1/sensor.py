@@ -9,6 +9,8 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Query, BackgroundTasks
 
 from app.core.db import execute_sql, safe_identifier
+from app.core.sensors import SENSOR_FIELDS, SIMULATOR_FIELD_MAP
+from app.core.sql_rows import rows_to_dicts
 from app.models.schemas import SimulatorData
 from app.api.v1.deps import get_data_processor
 
@@ -16,29 +18,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_SENSOR_COLUMNS = [
-    "ts", "pond_id", "device_id", "product_id",
-    "temperature", "ph_value", "dissolved_oxygen",
-    "ammonia_nitrogen", "nitrite", "ts_value", "water_level",
-]
+_SENSOR_COLUMNS = ["ts", "pond_id", "device_id", "product_id", *SENSOR_FIELDS]
 
-_ALLOWED_METRICS = {
-    "temperature", "ph_value", "dissolved_oxygen", "ammonia_nitrogen",
-    "nitrite", "ts_value", "water_level",
-}
-
-
-def _rows_to_dicts(result: dict, fallback_columns: list[str]) -> list[dict]:
-    """把 execute_sql 的兼容返回结构转成 dict 列表
-
-    column_meta 由 MySQL cursor.description 生成；测试 mock 可能不提供，
-    此时用调用方显式给出的列顺序兜底。
-    """
-    if result.get("code") != 0 or not result.get("data"):
-        return []
-    meta = result.get("column_meta") or []
-    columns = [col[0] for col in meta] or fallback_columns
-    return [dict(zip(columns, row)) for row in result["data"]]
+_ALLOWED_METRICS = set(SENSOR_FIELDS)
 
 
 @router.get("")
@@ -69,7 +51,7 @@ def get_sensor_data(
             LIMIT 20
         """
         result = execute_sql(sql, tuple(params))
-        data_list = _rows_to_dicts(result, _SENSOR_COLUMNS)
+        data_list = rows_to_dicts(result, _SENSOR_COLUMNS)
         query_type = "recent_minute"
 
         if not data_list:
@@ -92,7 +74,7 @@ def get_sensor_data(
                 LIMIT 20
             """
             result = execute_sql(sql, tuple(params) or None)
-            data_list = _rows_to_dicts(result, _SENSOR_COLUMNS)
+            data_list = rows_to_dicts(result, _SENSOR_COLUMNS)
 
         return {
             "success": True,
@@ -120,7 +102,7 @@ def get_sensor_data_history(
     pond_id: str = Query(..., description="鱼塘ID"),
     start: str = Query(..., description="开始时间"),
     end: str = Query(..., description="结束时间"),
-    metrics: str = Query("temperature,ph_value,dissolved_oxygen", description="指标字段名")
+    metrics: str = Query(",".join(SENSOR_FIELDS[:3]), description="指标字段名")
 ):
     try:
         requested = [m.strip() for m in metrics.split(",") if m.strip() in _ALLOWED_METRICS]
@@ -139,7 +121,7 @@ def get_sensor_data_history(
             LIMIT 500
         """
         result = execute_sql(sql, (pond_id, start, end))
-        data_list = _rows_to_dicts(result, ["ts", *requested])
+        data_list = rows_to_dicts(result, ["ts", *requested])
 
         return {"success": True, "data": data_list, "count": len(data_list)}
     except Exception as e:
@@ -149,21 +131,12 @@ def get_sensor_data_history(
 
 @router.post("/simulator/data")
 def simulator_data_endpoint(req: SimulatorData, background_tasks: BackgroundTasks):
+    now_ms = int(datetime.now().timestamp() * 1000)
     params = {}
-    if req.temperature is not None:
-        params['temp'] = {'value': req.temperature, 'time': int(datetime.now().timestamp() * 1000)}
-    if req.ph_value is not None:
-        params['pH'] = {'value': req.ph_value, 'time': int(datetime.now().timestamp() * 1000)}
-    if req.dissolved_oxygen is not None:
-        params['DO'] = {'value': req.dissolved_oxygen, 'time': int(datetime.now().timestamp() * 1000)}
-    if req.ammonia_nitrogen is not None:
-        params['NH3'] = {'value': req.ammonia_nitrogen, 'time': int(datetime.now().timestamp() * 1000)}
-    if req.nitrite is not None:
-        params['NO2'] = {'value': req.nitrite, 'time': int(datetime.now().timestamp() * 1000)}
-    if req.ts_value is not None:
-        params['TS'] = {'value': req.ts_value, 'time': int(datetime.now().timestamp() * 1000)}
-    if req.water_level is not None:
-        params['WL'] = {'value': req.water_level, 'time': int(datetime.now().timestamp() * 1000)}
+    for param_key, field_name in SIMULATOR_FIELD_MAP.items():
+        value = getattr(req, field_name)
+        if value is not None:
+            params[param_key] = {"value": value, "time": now_ms}
 
     data = {
         'deviceName': req.device_id,

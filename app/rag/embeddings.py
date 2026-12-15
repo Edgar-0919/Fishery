@@ -76,9 +76,3 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     model = get_embedding_model()
     embeddings = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
     return embeddings.tolist()
-
-
-def get_embedding_dimension() -> int:
-    """获取当前 embedding 模型的向量维度"""
-    model = get_embedding_model()
-    return model.get_sentence_embedding_dimension()

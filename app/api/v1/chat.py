@@ -38,12 +38,17 @@ async def agent_chat_endpoint(
     try:
         # 同步的 RAG 检索 + LLM 调用放到线程池执行，避免阻塞 asyncio 事件循环，
         # 否则 LLM 慢调用会导致 /api/sensor-data、/onenet/callback 等接口一并卡死
-        reply, sources = await asyncio.to_thread(
-            chat_with_sources, req.message, req.session_id, user_id
+        reply, sources, truncated = await asyncio.to_thread(
+            chat_with_sources, req.message, req.session_id, user_id, req.enable_web
         )
-        return ChatResponse(success=True, reply=reply, sources=sources)
+        return ChatResponse(
+            success=True, reply=reply, sources=sources, truncated=truncated,
+        )
     except Exception as e:
-        return ChatResponse(success=False, reply=f"Agent 调用失败: {str(e)}", sources=[])
+        return ChatResponse(
+            success=False, reply=f"Agent 调用失败: {str(e)}",
+            sources=[], truncated=False,
+        )
 
 
 def _format_sse(event: dict) -> str:
@@ -68,7 +73,9 @@ async def agent_chat_stream_endpoint(
     def event_stream():
         # 立即吐出一帧注释，避免中间代理缓冲响应头导致前端长时间无响应
         yield ": connected\n\n"
-        for event in iter_chat_events(req.message, req.session_id, user_id):
+        for event in iter_chat_events(
+            req.message, req.session_id, user_id, req.enable_web
+        ):
             yield _format_sse(event)
 
     return StreamingResponse(

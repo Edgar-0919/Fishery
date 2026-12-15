@@ -29,84 +29,21 @@ from datetime import datetime
 from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from dateutil.parser import parse as parse_datetime
 
+from app.core.alert_types import (
+    ALERT_TYPE_SUFFIXES as _ALERT_TYPE_SUFFIXES,
+    parse_sensor_type as _parse_sensor_type,
+)
 from app.core.config import settings
-from app.core.db import execute_mysql, execute_sql
+from app.core.db import execute_mysql
+from app.core.timeparse import parse_time_value as _parse_time_value
 from app.tools.detector import check as check_threshold
 
 logger = logging.getLogger(__name__)
 
 _scheduler: BackgroundScheduler | None = None
 
-# detector 可能产出的告警类型后缀，用于从 alert_type 反推传感器字段
-_ALERT_TYPE_SUFFIXES = (
-    "low_warning",
-    "high_warning",
-    "trend_rising",
-    "trend_falling",
-    "low",
-    "high",
-)
-
-# 传感器字段（与 sensor_data 表列名一致）
-_SENSOR_COLUMNS = (
-    "temperature", "ph_value", "dissolved_oxygen", "ammonia_nitrogen",
-    "nitrite", "ts_value", "water_level",
-)
-
-
-def _parse_time_value(value):
-    """把数据库/接口返回的时间值统一成无时区 datetime
-
-    MySQL 一般直接返回 datetime 对象，TDengine REST 返回 RFC3339 字符串或毫秒时间戳，
-    这里统一兼容，避免不同来源的时间无法比较。
-
-    Args:
-        value: 时间字段值
-
-    Returns:
-        datetime: 解析后的 datetime 对象（无时区），失败返回 None
-    """
-    if isinstance(value, datetime):
-        return value.replace(tzinfo=None)
-
-    if value is None:
-        return None
-
-    # TDengine REST 有时以毫秒时间戳返回 ts
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            seconds = value / 1000 if value > 1e11 else value
-            return datetime.fromtimestamp(seconds)
-        except (OverflowError, OSError, ValueError):
-            return None
-
-    try:
-        parsed = parse_datetime(str(value))
-        return parsed.replace(tzinfo=None)
-    except Exception:
-        return None
-
-
-def _parse_sensor_type(alert_type: str) -> str:
-    """从告警类型反推传感器字段
-
-    例：dissolved_oxygen_low_warning → dissolved_oxygen
-        effect_check_failed → ""（非传感器类告警，不参与恢复判断）
-
-    Args:
-        alert_type: 告警类型
-
-    Returns:
-        str: 传感器字段名，无法识别时返回空字符串
-    """
-    if not alert_type:
-        return ""
-    for suffix in _ALERT_TYPE_SUFFIXES:
-        if alert_type.endswith("_" + suffix):
-            return alert_type[: -(len(suffix) + 1)]
-    return ""
+# 告警类型后缀到传感器字段的解析见 app.core.alert_types
 
 
 def resolve_sensor_alerts(pond_id: str, device_id: str, sensor_type: str) -> int:
@@ -161,29 +98,10 @@ def resolve_sensor_alerts(pond_id: str, device_id: str, sensor_type: str) -> int
 
 
 def _get_latest_sensors_with_time(pond_id: str, device_id: str) -> dict:
-    """查询指定鱼塘/设备的最新一条传感器数据（含采集时间）
+    """查询指定鱼塘/设备的最新一条传感器数据（含采集时间）"""
+    from app.services.sensor_query import latest_sensors
 
-    Args:
-        pond_id: 鱼塘ID
-        device_id: 设备ID
-
-    Returns:
-        dict: {ts: datetime, temperature: float, ...}，无数据时返回 {}
-    """
-    sql = f"""
-        SELECT ts, {', '.join(_SENSOR_COLUMNS)}
-        FROM fishery.sensor_data
-        WHERE pond_id = %s AND device_id = %s
-        ORDER BY ts DESC LIMIT 1
-    """
-    result = execute_sql(sql, (pond_id, device_id))
-    if result.get("code") != 0 or not result.get("data"):
-        return {}
-
-    row = result["data"][0]
-    data = dict(zip(("ts", *_SENSOR_COLUMNS), row))
-    data["ts"] = _parse_time_value(data.get("ts"))
-    return data
+    return latest_sensors(pond_id, device_id, with_ts=True)
 
 
 def _scan_recovered_alerts() -> int:
@@ -318,47 +236,66 @@ def _scan_effect_checks():
         logger.exception(f"效果检查扫描异常: {e}")
 
 
-def _create_manual_task(pond_id: str, alert_type: str, record: dict, now: datetime):
-    """创建人工工单
+def create_manual_task(
+    pond_id: str,
+    alert_type: str,
+    alert_value: Optional[float] = None,
+    threshold_value: Optional[float] = None,
+    started_at=None,
+    now: Optional[datetime] = None,
+) -> bool:
+    """创建人工工单（同一鱼塘同类告警已有未闭环工单时跳过）
+
+    供告警超时升级与执行器共用：执行器的 action=alert_human 不走告警升级
+    链路，需要自己落工单，否则「转人工」只剩一条推送。
+    查重覆盖 pending 与 processing：紧急规则每个采样点都会触发一次，
+    只查 pending 会导致操作员点「开始处理」后立刻又生成一张新工单。
 
     Args:
         pond_id: 鱼塘ID
         alert_type: 告警类型
-        record: alert_duration 表的记录字典
-        now: 当前时间（用于记录 escalated_at）
+        alert_value: 触发时的实测值，未知时传 None（页面显示 --）
+        threshold_value: 被突破的阈值，未知时传 None
+        started_at: 异常开始时间，缺省为当前时间
+        now: 当前时间，缺省为当前时刻
 
-    Note:
-        创建前会检查是否已存在同类型的 pending 工单，避免重复创建
-        工单创建在 MySQL 的 manual_tasks 表中
+    Returns:
+        bool: True=新建工单，False=已有未闭环工单
     """
-    alert_value = record.get("alert_value", 0)
-    threshold_value = record.get("threshold_value", 0)
-    started_at = record.get("started_at")
-
-    if isinstance(started_at, datetime):
-        started_at_str = started_at.strftime('%Y-%m-%d %H:%M:%S')
-    else:
-        parsed = _parse_time_value(started_at)
-        started_at_str = parsed.strftime('%Y-%m-%d %H:%M:%S') if parsed else None
-
+    now = now or datetime.now()
+    parsed = _parse_time_value(started_at)
+    started_at_str = (parsed or now).strftime('%Y-%m-%d %H:%M:%S')
     now_str = now.strftime('%Y-%m-%d %H:%M:%S')
 
     check_sql = """
         SELECT id FROM manual_tasks
-        WHERE pond_id = %s AND alert_type = %s AND status = 'pending'
+        WHERE pond_id = %s AND alert_type = %s AND status != 'resolved'
         ORDER BY created_at DESC LIMIT 1
     """
     existing = execute_mysql(check_sql, (pond_id, alert_type))
     if existing and len(existing) > 0:
         logger.debug(f"工单已存在，跳过创建: pond={pond_id} type={alert_type}")
-        return
+        return False
 
     insert_sql = """
         INSERT INTO manual_tasks (pond_id, alert_type, alert_value, threshold_value, started_at, escalated_at, status)
         VALUES (%s, %s, %s, %s, %s, %s, 'pending')
     """
     execute_mysql(insert_sql, (pond_id, alert_type, alert_value, threshold_value, started_at_str, now_str))
-    logger.warning(f"人工工单已创建: pond={pond_id} type={alert_type}")
+    logger.warning(f"人工工单已创建: pond={pond_id} type={alert_type} value={alert_value} threshold={threshold_value}")
+    return True
+
+
+def _create_manual_task(pond_id: str, alert_type: str, record: dict, now: datetime):
+    """从 alert_duration 记录创建人工工单（告警超时升级用）"""
+    create_manual_task(
+        pond_id=pond_id,
+        alert_type=alert_type,
+        alert_value=record.get("alert_value", 0),
+        threshold_value=record.get("threshold_value", 0),
+        started_at=record.get("started_at"),
+        now=now,
+    )
 
 
 def _scan_agent_health() -> None:

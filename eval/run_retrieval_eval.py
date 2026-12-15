@@ -18,18 +18,21 @@
 前置条件：Chroma 索引已构建
     python -m app.rag.build_index
 
-评测集格式（eval/dataset/retrieval_cases.jsonl，每行一条）：
+评测集格式（eval/dataset/chat_cases.jsonl，每行一条）：
     id                唯一编号
     query             用户问法（原始口语）
     relevant_sources  相关文档（相对 knowledge/ 的路径）
     keywords          相关段落中必须出现的词（任一命中即算 chunk 级命中）
     bucket            exact（精确术语）| paraphrase（同义改写）| multi_hop（跨文档）
     min_sources       需要覆盖的最少文档数，默认 1（multi_hop 通常为 2）
+    kb_coverage       covered | not_covered；not_covered 不参与 Hit/Recall/MRR
+    expected_behavior grounded_answer | disclose_and_generalize | clarify_or_decline
 
 指标定义：
     Hit@k      top-k 内是否达成「覆盖 min_sources 篇相关文档」
     Recall@k   top-k 内覆盖的相关文档数 / 标注的相关文档数
     MRR@k      首个达成覆盖的排名的倒数均值（未达成记 0）
+    FalseHit@k B/C 组返回非空结果的占比，诊断用，不参与门禁
 
 关于 multi_hop：该桶要求覆盖 2 篇不同文档，Hit@k 天然偏低，
 应以 Recall@k 作为主观察指标，它衡量跨文档问题的信息覆盖度。
@@ -44,14 +47,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-_DATASET_PATH = Path(__file__).resolve().parent / "dataset" / "retrieval_cases.jsonl"
+from eval.common import Case, load_cases, validate_cases  # noqa: E402
+
+_DATASET_PATH = Path(__file__).resolve().parent / "dataset" / "chat_cases.jsonl"
 
 BUCKETS = ("exact", "paraphrase", "multi_hop")
 STRATEGY_LABELS = {
@@ -62,16 +67,6 @@ STRATEGY_LABELS = {
 
 
 # --------------------------------------------------------------------- 数据结构
-
-@dataclass
-class Case:
-    id: str
-    query: str
-    relevant_sources: list[str]
-    keywords: list[str] = field(default_factory=list)
-    bucket: str = "exact"
-    min_sources: int = 1
-
 
 @dataclass
 class Metric:
@@ -168,7 +163,8 @@ def _make_strategies(score_threshold: float):
     拿到未融合的单路结果，这是使用它的唯一场景），混合策略走统一入口。
     """
     from app.rag.embeddings import embed_text
-    from app.rag.retriever import _keyword_search, retrieve
+    from app.rag.query import retrieve_results
+    from app.rag.retriever import _keyword_search
     from app.rag.vector_store import search_by_embedding
 
     def vector_only(query: str, top_k: int) -> list[dict]:
@@ -180,7 +176,9 @@ def _make_strategies(score_threshold: float):
         return _keyword_search(query, top_k=top_k)
 
     def rrf_hybrid(query: str, top_k: int) -> list[dict]:
-        return retrieve(query, top_k=top_k, score_threshold=score_threshold)
+        # 与问答链路共用入口，避免评测绕过 query.py 的包装逻辑
+        return retrieve_results(query, top_k=top_k,
+                                score_threshold=score_threshold)
 
     return {
         "vector_only": vector_only,
@@ -190,11 +188,17 @@ def _make_strategies(score_threshold: float):
 
 
 def _run_strategy(retrieve_fn, cases: list[Case], top_k: int) -> dict:
-    """执行一路策略，返回 {bucket: Metric} + 整体 Metric"""
+    """执行一路策略，返回 {bucket: Metric} + 整体 Metric
+
+    只统计 kb_coverage=covered 的 case；B/C 组没有相关文档，
+    混入会把 Hit 恒为 0 拉低指标。
+    """
     buckets: dict[str, Metric] = {name: Metric() for name in BUCKETS}
     overall = Metric()
 
     for case in cases:
+        if not case.covered:
+            continue
         results = retrieve_fn(case.query, top_k)
         depth, recall = _score_case(results, case, top_k)
         hit = depth is not None
@@ -203,6 +207,19 @@ def _run_strategy(retrieve_fn, cases: list[Case], top_k: int) -> dict:
         buckets.setdefault(case.bucket, Metric()).add(hit, recall, depth)
 
     return {"buckets": buckets, "overall": overall}
+
+
+def _false_hit_stats(retrieve_fn, cases: list[Case], top_k: int) -> dict:
+    """B/C 组检索非空的占比：没有答案的问题仍召回了内容，是诊断信号"""
+    probes = [case for case in cases if not case.covered]
+    if not probes:
+        return {"n": 0, "hits": 0, "false_hit_rate": None}
+    hits = sum(1 for case in probes if retrieve_fn(case.query, top_k))
+    return {
+        "n": len(probes),
+        "hits": hits,
+        "false_hit_rate": round(hits / len(probes), 4),
+    }
 
 
 # --------------------------------------------------------------------- 报告
@@ -288,30 +305,12 @@ def _print_delta(results: dict[str, dict], top_k: int) -> dict:
 # --------------------------------------------------------------------- 入口
 
 def _load_cases(path: Path) -> list[Case]:
-    if not path.is_file():
-        raise SystemExit(f"[error] dataset not found: {path}")
-
-    cases: list[Case] = []
-    for lineno, line in enumerate(path.read_text("utf-8").splitlines(), start=1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            raw = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise SystemExit(f"[error] line {lineno} is not valid JSON: {exc}") from exc
-        cases.append(
-            Case(
-                id=raw["id"],
-                query=raw["query"],
-                relevant_sources=raw["relevant_sources"],
-                keywords=raw.get("keywords") or [],
-                bucket=raw.get("bucket", "exact"),
-                min_sources=int(raw.get("min_sources", 1)),
-            )
-        )
-    if not cases:
-        raise SystemExit(f"[error] dataset is empty: {path}")
+    """加载并校验评测集；校验失败直接退出，避免脏数据产生假指标"""
+    cases = load_cases(path)
+    errors = validate_cases(cases)
+    if errors:
+        detail = "\n".join(f"  - {error}" for error in errors)
+        raise SystemExit(f"[error] dataset validation failed:\n{detail}")
     return cases
 
 
@@ -336,11 +335,11 @@ def _ensure_index() -> int:
 
 
 def _production_defaults() -> tuple[int, float]:
-    """读取线上检索口径，缺失时回落到硬编码默认值"""
+    """读取问答链路口径；决策侧不评，因此不读 RAG_TOP_K"""
     try:
         from app.core.config import settings
 
-        return int(settings.RAG_TOP_K), float(settings.RAG_SCORE_THRESHOLD)
+        return int(settings.CHAT_RAG_TOP_K), float(settings.RAG_SCORE_THRESHOLD)
     except Exception:  # noqa: BLE001 评测不应因为 .env 缺失而失败
         return 3, 0.5
 
@@ -373,10 +372,13 @@ def main() -> int:
     chunk_count = _ensure_index()
 
     bucket_counts = {name: sum(1 for c in cases if c.bucket == name) for name in BUCKETS}
+    covered_count = sum(1 for c in cases if c.covered)
+    uncovered_count = len(cases) - covered_count
     if not args.json:
         print(
             f"dataset : {len(cases)} cases "
-            f"({' / '.join(f'{k} {v}' for k, v in bucket_counts.items() if v)})"
+            f"({' / '.join(f'{k} {v}' for k, v in bucket_counts.items() if v)}) "
+            f"covered={covered_count} not_covered={uncovered_count}"
         )
         print(f"index   : {chunk_count} chunks")
         print(f"config  : top_k={args.top_k}, score_threshold={args.score_threshold}")
@@ -390,14 +392,18 @@ def main() -> int:
             print(f"  [done] {STRATEGY_LABELS[name]}")
 
     overall = results["rrf_hybrid"]["overall"]
+    false_hit = _false_hit_stats(strategies["rrf_hybrid"], cases, args.top_k)
 
     if args.json:
         payload = {
             "top_k": args.top_k,
             "score_threshold": args.score_threshold,
             "dataset_size": len(cases),
+            "covered_cases": covered_count,
+            "not_covered_cases": uncovered_count,
             "bucket_counts": bucket_counts,
             "chunks": chunk_count,
+            "false_hit": false_hit,
             "strategies": {
                 name: {
                     "overall": data["overall"].as_dict(),
@@ -420,6 +426,13 @@ def main() -> int:
         print()
         _print_table(results, args.top_k)
         _print_delta(results, args.top_k)
+        rate = false_hit["false_hit_rate"]
+        if rate is not None:
+            print()
+            print(
+                f"false_hit@{args.top_k} (B/C): {rate:.3f} "
+                f"({false_hit['hits']}/{false_hit['n']})  [diagnostic only]"
+            )
 
     if args.gate_hit_rate is not None and overall.hit_rate < args.gate_hit_rate:
         print(

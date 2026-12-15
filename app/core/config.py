@@ -197,6 +197,25 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     # 日志目录，留空则使用 Backend/logs
     LOG_DIR: str = ""
+    # 是否在日志中记录模型思考内容（reasoning_content / content）与完整工具返回。
+    # 默认关闭：一次决策的完整上下文可能上千行，打开后 10MB 日志文件会被快速写满
+    LOG_AGENT_CONTENT: bool = False
+
+    # ===== 决策推送（手机端）=====
+    # 默认关闭：未配置任何渠道时不应尝试发送。配置渠道后把该值改为 true
+    NOTIFY_ENABLED: bool = False
+    # 逗号分隔：wecom / bark / webhook
+    NOTIFY_CHANNELS: str = ""
+    NOTIFY_WECOM_WEBHOOK: str = ""
+    NOTIFY_BARK_URL: str = ""
+    NOTIFY_WEBHOOK_URL: str = ""
+    NOTIFY_TIMEOUT_SECONDS: float = 3.0
+    # 同一 (鱼塘, 设备, 动作) 的去重窗口，避免连续指令把手机刷爆
+    NOTIFY_DEDUP_SECONDS: int = 300
+    # 推送队列上限：满了直接丢弃，绝不阻塞执行路径
+    NOTIFY_QUEUE_MAX: int = 50
+    # 是否把辅助操作建议（换水/减料/用药提醒）一并推送
+    NOTIFY_INCLUDE_AUXILIARY: bool = True
 
     # LLM 调用超时（秒）：问答与决策统一读取，避免一处 60s 一处 30s
     LLM_TIMEOUT: int = 60
@@ -209,10 +228,15 @@ class Settings(BaseSettings):
 
     # ===== Agent =====
     # 决策链路唯一：ReAct 循环 + FALLBACK_ACTIONS 规则兜底，不存在可切换模式
-    AGENT_MAX_STEPS: int = 6
+    # 工具收敛为 3 个后典型路径为「知识检索 → 提议」，4 轮足够
+    AGENT_MAX_STEPS: int = 4
     AGENT_MAX_ACTIONS: int = 2
+    # 告警历史查询窗口与返回条数（工具结果会直接进上下文，必须限量）
+    AGENT_ALERT_HISTORY_HOURS: int = 6
+    AGENT_ALERT_HISTORY_LIMIT: int = 20
+
     AGENT_TIMEOUT_SECONDS: int = 45
-    AGENT_MAX_TOKENS: int = 4000
+    AGENT_MAX_TOKENS: int = 12000
     AGENT_MIN_REQUEST_INTERVAL: float = 1.0
     AGENT_MAX_WORKERS: int = 2
     AGENT_HISTORY_TURNS: int = 6
@@ -230,6 +254,38 @@ class Settings(BaseSettings):
     AGENT_RAG_MAX_CHARS: int = 1500
     AGENT_DECISION_CONTEXT_MAX_CHARS: int = 4000
     AGENT_CONTEXT_HISTORY_LIMIT: int = 60
+    # 决策上下文的多时间窗（分钟，逗号分隔）：短窗看突变，长窗看缓慢恶化
+    AGENT_CONTEXT_WINDOWS: str = "10,30,60"
+    # 单次拉取的原始采样行数上限（5 秒采样下 60 分钟约 720 行）
+    AGENT_CONTEXT_ROW_LIMIT: int = 1000
+
+    # ===== 问答侧独立预算 =====
+    # 与决策侧解耦：历史轮数/字符、检索条数在此单独控制，
+    # 决策侧的 AGENT_HISTORY_TURNS 等不再影响问答。
+    CHAT_MAX_OUTPUT_TOKENS: int = 4000
+    CHAT_HISTORY_TURNS: int = 12
+    CHAT_HISTORY_MAX_CHARS: int = 20000
+    CHAT_RAG_TOP_K: int = 3
+    CHAT_RAG_MAX_CHARS: int = 4000
+    # 输入上下文总量上限（token）：超过时优先裁剪历史，再裁剪 RAG
+    CHAT_CONTEXT_MAX_TOKENS: int = 32000
+    # 问答侧工具循环：最多几轮工具调用（防止无限检索）
+    CHAT_MAX_TOOL_ROUNDS: int = 2
+
+    # ===== 全网检索 =====
+    # 本地知识库命中不足时才启用，避免每个问题都多一轮
+    CHAT_WEB_SEARCH_ENABLED: bool = True
+    # bocha / tavily / none；未配置 API Key 时自动退化为 none（返回空结果不报错）
+    CHAT_WEB_SEARCH_PROVIDER: str = "bocha"
+    CHAT_WEB_SEARCH_API_KEY: str = ""
+    # 本地检索 top1 相似度低于该值才走全网
+    CHAT_WEB_SEARCH_TRIGGER_SCORE: float = 0.45
+    CHAT_WEB_SEARCH_TOP_K: int = 5
+    # 注入 prompt 的检索结果字符上限
+    CHAT_WEB_SEARCH_MAX_CHARS: int = 4000
+    # 每用户每日检索次数上限（进程内计数，重启清零）
+    CHAT_WEB_SEARCH_DAILY_LIMIT: int = 50
+    CHAT_WEB_CACHE_TTL_SECONDS: int = 86400
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
 

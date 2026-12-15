@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -74,6 +75,13 @@ class LLMResponse:
     tool_calls: list[ToolCall] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    # finish_reason: stop / length / tool_calls / content_filter
+    # 只有 length 表示「输出被服务端截断」，上层据此提示用户并打 warning
+    finish_reason: str = ""
+    # GLM-4.5 等模型返回的思维链；为空表示该模型/该轮没有单独输出
+    reasoning_content: str = ""
+    # 本次调用耗时（毫秒），不含限速排队与工具执行
+    elapsed_ms: int = 0
 
 
 def assistant_message(resp: LLMResponse) -> dict:
@@ -122,6 +130,21 @@ def _extract_delta(chunk) -> str:
     return getattr(delta, "content", None) or ""
 
 
+def _extract_finish_reason(chunk) -> str:
+    """从流式 chunk 中取 finish_reason（仅最后一个 chunk 非空）
+
+    流式接口不返回 usage，判断「输出是否被截断」只能依赖这个字段。
+    """
+    if isinstance(chunk, dict):
+        choices = chunk.get("choices") or []
+        first = choices[0] if choices else {}
+        return str(first.get("finish_reason") or "")
+    choices = getattr(chunk, "choices", None) or []
+    if not choices:
+        return ""
+    return str(getattr(choices[0], "finish_reason", "") or "")
+
+
 class LLMClient:
     """原生 openai SDK 客户端（项目唯一的 LLM 后端）"""
 
@@ -157,7 +180,9 @@ class LLMClient:
                timeout: float | None = None, *,
                temperature: float = 0.1,
                max_tokens: int | None = None,
-               slot: str = "agent") -> LLMResponse:
+               slot: str = "agent",
+               trace_id: str = "",
+               model: str | None = None) -> LLMResponse:
         """单次（非流式）调用，返回统一结构
 
         Args:
@@ -167,27 +192,40 @@ class LLMClient:
             temperature: 采样温度，各链路按自身场景显式传入
             max_tokens: 输出上限，None 表示不下发，交给模型默认值
             slot: 限速槽位（chat / agent）
+            trace_id: 链路追踪 ID，仅用于日志串联，不参与请求
+            model: 覆盖默认模型；评测 judge 用，线上链路不传
         """
         # 缺 Key 时立即失败，避免发出必然 401 的请求再叠加重试等待
         self.ensure_configured()
         wait_for_slot(slot)
+        model_name = model or LLM_MODEL
         kwargs: dict[str, Any] = {
-            "model": LLM_MODEL,
+            "model": model_name,
             "messages": messages,
             "temperature": temperature,
             "timeout": self._timeout(timeout),
+            # 关闭思考模式：智谱 GLM-4.7+ 与 DeepSeek V4 均默认开启 thinking。
+            # 关闭后 temperature 恢复生效，且多轮工具调用无需回传 reasoning_content。
+            "extra_body": {"thinking": {"type": "disabled"}},
         }
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
         if tools:
             kwargs["tools"] = tools
 
+        started = time.monotonic()
         try:
             response = self._client.chat.completions.create(**kwargs)
         except _TRANSIENT_ERRORS as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            logger.warning("[LLM] 调用失败 slot=%s trace=%s model=%s ms=%d err=%s",
+                           slot, trace_id or "-", LLM_MODEL, elapsed_ms,
+                           type(exc).__name__)
             raise _translate(exc) from exc
+        elapsed_ms = int((time.monotonic() - started) * 1000)
 
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
         calls = []
         for index, raw in enumerate(message.tool_calls or []):
             try:
@@ -198,21 +236,47 @@ class LLMClient:
                                   name=raw.function.name, args=args))
 
         usage = getattr(response, "usage", None)
+        input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+        output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        finish_reason = str(getattr(choice, "finish_reason", "") or "")
+        reasoning = str(getattr(message, "reasoning_content", "") or "")
+
+        # 单次调用的完整账目：tokens / 耗时 / 截断原因。
+        # 思维链与正文只记长度，内容由调用方按 LOG_AGENT_CONTENT 决定是否输出。
+        logger.info(
+            "[LLM] slot=%s trace=%s model=%s ms=%d in=%d out=%d finish=%s "
+            "calls=%d content_chars=%d reasoning_chars=%d",
+            slot, trace_id or "-", model_name, elapsed_ms,
+            input_tokens, output_tokens, finish_reason or "-",
+            len(calls), len(message.content or ""), len(reasoning),
+        )
+        if finish_reason == "length":
+            logger.warning("[LLM] 输出被长度上限截断 slot=%s trace=%s model=%s",
+                           slot, trace_id or "-", model_name)
+
         return LLMResponse(
             content=message.content or "",
             tool_calls=calls,
-            input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
-            output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            finish_reason=finish_reason,
+            reasoning_content=reasoning,
+            elapsed_ms=elapsed_ms,
         )
 
     def stream(self, messages: list[dict], timeout: float | None = None, *,
                temperature: float = 0.3,
                max_tokens: int | None = None,
-               slot: str = "chat") -> Iterator[str]:
+               slot: str = "chat",
+               trace_id: str = "",
+               meta: dict | None = None) -> Iterator[str]:
         """流式调用，逐段产出文本增量
 
         流式不做自动重试：已推送给前端的文本无法撤回，重试会造成内容重复。
         失败时由调用方保留已生成部分并推送 error 事件。
+
+        日志只记「首 token 延迟 / 总耗时 / 总字符数」：流式拿不到准确的
+        usage（需要 stream_options），据此估算输出长度即可。
         """
         self.ensure_configured()
         wait_for_slot(slot)
@@ -222,17 +286,51 @@ class LLMClient:
             "temperature": temperature,
             "timeout": self._timeout(timeout),
             "stream": True,
+            # 与 invoke 保持一致：关闭思考，避免隐藏的 reasoning token 拖慢首字
+            "extra_body": {"thinking": {"type": "disabled"}},
         }
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
 
+        started = time.monotonic()
+        first_token_ms = -1
+        total_chars = 0
+        finish_reason = ""
         try:
             for chunk in self._client.chat.completions.create(**kwargs):
+                reason = _extract_finish_reason(chunk)
+                if reason:
+                    finish_reason = reason
                 text = _extract_delta(chunk)
                 if text:
+                    if first_token_ms < 0:
+                        first_token_ms = int((time.monotonic() - started) * 1000)
+                    total_chars += len(text)
                     yield text
         except _TRANSIENT_ERRORS as exc:
+            logger.warning("[LLM] 流式调用失败 slot=%s trace=%s model=%s ms=%d chars=%d err=%s",
+                           slot, trace_id or "-", LLM_MODEL,
+                           int((time.monotonic() - started) * 1000),
+                           total_chars, type(exc).__name__)
             raise _translate(exc) from exc
+
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.info(
+            "[LLM] stream slot=%s trace=%s model=%s ttft_ms=%d total_ms=%d chars=%d finish=%s",
+            slot, trace_id or "-", LLM_MODEL, first_token_ms, elapsed_ms,
+            total_chars, finish_reason or "-",
+        )
+        if finish_reason == "length":
+            logger.warning("[LLM] 流式输出被长度上限截断 slot=%s trace=%s",
+                           slot, trace_id or "-")
+        # 回填给调用方：generator 耗尽后读取，用于在 done 事件里告知前端是否截断
+        if meta is not None:
+            meta.update({
+                "finish_reason": finish_reason,
+                "chars": total_chars,
+                "elapsed_ms": elapsed_ms,
+                "truncated": finish_reason == "length",
+            })
 
 
 _backend: LLMClient | None = None
@@ -246,13 +344,6 @@ def get_backend() -> LLMClient:
         if _backend is None:
             _backend = LLMClient()
     return _backend
-
-
-def reset_backend() -> None:
-    """清空客户端单例（仅供测试使用）"""
-    global _backend
-    with _backend_lock:
-        _backend = None
 
 
 def invoke(messages: list[dict], tools: list[dict] | None = None,

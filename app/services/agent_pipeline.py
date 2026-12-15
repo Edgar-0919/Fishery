@@ -21,7 +21,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 
 from app.core.config import settings
-from app.core.db import execute_mysql, execute_sql, safe_identifier
+from app.core.db import execute_mysql
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ _AGENT_EXECUTOR = ThreadPoolExecutor(
 
 # 同类告警的决策在途标记。数据接收每 5 秒一次，持续异常会在上一轮 Agent
 # 尚未结束时反复提交；重复决策只会在执行层被冷却期拦掉，纯属浪费 token。
-# 进程内状态，与「后端单进程部署」的约定一致（见 Dockerfile 注释）。
+# 进程内状态，与「后端单进程部署」的约定一致（多进程会重复提交决策）。
 _INFLIGHT: set[tuple[str, str, str]] = set()
 _INFLIGHT_LOCK = threading.Lock()
 
@@ -152,52 +152,3 @@ def _upsert_alert_duration(alert, analysis: str, action: str, now: datetime) -> 
     )
 
 
-def _get_all_sensors_latest(pond_id: str, device_id: str) -> dict:
-    """获取同一鱼塘所有传感器的最新值
-
-    Args:
-        pond_id: 鱼塘ID
-        device_id: 设备ID
-
-    Returns:
-        dict: 所有传感器的最新值，格式如 {"temperature": 25.5, "dissolved_oxygen": 6.2, ...}
-
-    Note:
-        查询最近 1 分钟内的最新记录，确保数据时效性
-        返回所有 7 个指标（温度、pH、溶解氧、氨氮、亚硝酸盐、浊度、水位）
-    """
-    sql = """
-        SELECT temperature, ph_value, dissolved_oxygen, ammonia_nitrogen,
-               nitrite, ts_value, water_level
-        FROM fishery.sensor_data
-        WHERE pond_id = %s AND device_id = %s
-        ORDER BY ts DESC LIMIT 1
-    """
-    result = execute_sql(sql, (pond_id, device_id))
-    if result.get("code") == 0 and result.get("data") and len(result["data"]) > 0:
-        columns = ["temperature", "ph_value", "dissolved_oxygen", "ammonia_nitrogen",
-                   "nitrite", "ts_value", "water_level"]
-        row = result["data"][0]
-        return dict(zip(columns, row))
-    return {}
-
-
-def _get_device_status(pond_id: str) -> dict:
-    """获取鱼塘设备的当前状态
-
-    Args:
-        pond_id: 鱼塘ID
-
-    Returns:
-        dict: 设备状态字典，格式如 {"aerator": "running", "pump": "stopped"}
-
-    Note:
-        从 MySQL 的 control_devices 表查询设备状态
-        状态值：online（在线）、offline（离线）、running（运行中）
-    """
-    sql = "SELECT device_type, status FROM control_devices WHERE pond_id = %s"
-    rows = execute_mysql(sql, (pond_id,))
-    status = {}
-    for row in rows or []:
-        status[row.get("device_type", "")] = row.get("status", "")
-    return status

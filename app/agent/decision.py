@@ -11,35 +11,10 @@
 
 import logging
 
+from app.core.alert_types import resolve_direction as _resolve_direction
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_direction(alert_type: str, current_value, threshold) -> str:
-    """从告警类型推断越界方向
-
-    Args:
-        alert_type: 告警类型，如 dissolved_oxygen_low
-        current_value: 当前值
-        threshold: 触发阈值
-
-    Returns:
-        str: "high" 或 "low"
-    """
-    if "_trend_rising" in alert_type:
-        return "high"
-    if "_trend_falling" in alert_type:
-        return "low"
-    if "_high" in alert_type:
-        return "high"
-    if "_low" in alert_type:
-        return "low"
-
-    try:
-        return "high" if float(current_value) > float(threshold) else "low"
-    except (TypeError, ValueError):
-        return "high"
 
 
 def _rule_based_decision(alert_context: dict) -> dict:

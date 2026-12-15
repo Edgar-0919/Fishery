@@ -77,8 +77,3 @@ def setup_logging(level: str = "INFO", log_dir: str | None = None) -> None:
         logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
     _configured = True
-
-
-def is_configured() -> bool:
-    """是否已完成初始化（供测试判断）"""
-    return _configured

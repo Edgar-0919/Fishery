@@ -36,7 +36,8 @@ from datetime import datetime, timedelta
 from typing import Dict, Optional
 
 from app.core.config import settings
-from app.core.db import execute_mysql, execute_sql
+from app.core.db import execute_mysql
+from app.notify import notify_command
 from app.tools.rules import check_effect_tracking_rule, check_safety_rules
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,101 @@ _UNWIRED_RESULT = "[STUB] 指令已登记，DeviceGateway.dispatch 未接线（�
 
 # 需要做效果跟踪的动作（启动设备后验证指标是否改善）
 _EFFECT_TRACKED_ACTIONS = ("start_aerator", "start_pump")
+
+# 效果核对结论
+_EFFECT_OK = "ok"           # 指标已改善
+_EFFECT_FAILED = "failed"   # 未改善，已建人工工单
+_EFFECT_RETRY = "retry"     # 数据暂不可用，保留待检
+_EFFECT_SKIP = "skip"       # 无法比对（无快照），直接结案
+
+# 拿不到数据时最多重试到 EFFECT_CHECK_MINUTES 的倍数，超过即放弃
+_EFFECT_RETRY_MULTIPLIER = 4
+
+
+def _create_task_for_alert(
+    pond_id: str,
+    alert_type: str,
+    ts_str: str,
+    alert_value: Optional[float] = None,
+    threshold_value: Optional[float] = None,
+) -> None:
+    """为 alert_human 动作创建人工工单
+
+    alert_human 不驱动物理设备，如果只落一条 device_commands 和推送，
+    「转人工」在人这一侧没有任何待办，这类告警等于没有闭环。
+    工单失败只记日志，不影响指令登记与推送。
+    """
+    from app.tools.alert_tracker import create_manual_task
+
+    try:
+        create_manual_task(
+            pond_id=pond_id,
+            alert_type=alert_type,
+            alert_value=alert_value,
+            threshold_value=threshold_value,
+            started_at=ts_str,
+        )
+    except Exception as exc:
+        logger.warning(f"人工工单创建失败: pond={pond_id} type={alert_type} | {exc}")
+
+
+def _register_command_and_notify(
+    *,
+    pond_id: str,
+    device_id: str,
+    action: str,
+    params: dict,
+    reason: str,
+    alert_type: str,
+    ts_str: str,
+    result: str = _UNWIRED_RESULT,
+    effect_tracked: bool = False,
+    sensor_snapshot: Optional[Dict[str, float]] = None,
+    sensor_data: Optional[Dict[str, float]] = None,
+    auxiliary_actions: Optional[list[str]] = None,
+    follow_up: str = "",
+    trigger_source: str = "agent",
+    trace_id: str = "",
+    alert_value: Optional[float] = None,
+    threshold_value: Optional[float] = None,
+) -> None:
+    """动作获批后的唯一登记流程：写指令 → 同步状态 → 推送 → 转人工建单
+
+    紧急规则（execute）与常规/人工（execute_with_check）共用，
+    差异通过 effect_tracked / 快照 / 辅助建议参数表达。
+    """
+    _insert_command(
+        pond_id=pond_id,
+        device_id=device_id,
+        action=action,
+        params=params,
+        reason=reason,
+        alert_type=alert_type,
+        trigger_source=trigger_source,
+        status="executed",
+        result=result,
+        effect_tracked=effect_tracked,
+        sensor_snapshot=sensor_snapshot,
+        ts_str=ts_str,
+    )
+
+    _sync_device_status(pond_id, action)
+
+    notify_command(
+        pond_id=pond_id, device_id=device_id, action=action,
+        status="executed", alert_type=alert_type,
+        params=params, reason=reason,
+        auxiliary_actions=auxiliary_actions or [],
+        follow_up=follow_up,
+        sensor=sensor_data, trigger_source=trigger_source,
+        trace_id=trace_id, result=result,
+    )
+
+    if action == "alert_human":
+        _create_task_for_alert(
+            pond_id, alert_type, ts_str,
+            alert_value=alert_value, threshold_value=threshold_value,
+        )
 
 
 def execute(pond_id: str, device_id: str, decision: dict, alert_type: str) -> dict:
@@ -71,22 +167,22 @@ def execute(pond_id: str, device_id: str, decision: dict, alert_type: str) -> di
 
     logger.warning(f"紧急指令直接执行: {action} | pond={pond_id} | params={params} | 理由={reason}")
 
-    _insert_command(
+    # 紧急规则同样推送；指标快照由调用方放进 decision，无需再查库
+    _register_command_and_notify(
         pond_id=pond_id,
         device_id=device_id,
         action=action,
         params=params,
         reason=reason,
         alert_type=alert_type,
-        trigger_source="agent",
-        status="executed",
+        ts_str=ts_str,
         result=_UNWIRED_RESULT,
         effect_tracked=False,
-        sensor_snapshot=None,
-        ts_str=ts_str,
+        sensor_data=decision.get("sensor_data") or None,
+        trigger_source="agent",
+        alert_value=decision.get("alert_value"),
+        threshold_value=decision.get("threshold_value"),
     )
-
-    _sync_device_status(pond_id, action)
 
     return {"action": action, "status": "executed", "reason": reason}
 
@@ -102,6 +198,7 @@ def execute_with_check(
     skip_cooldown: bool = False,
     human_confirmed: bool = False,
     trigger_source: str = "agent",
+    trace_id: str = "",
 ) -> dict:
     """带安全校验的指令执行（推荐使用）
 
@@ -126,6 +223,7 @@ def execute_with_check(
         human_confirmed: 人工已确认。为 True 时放行「需人工确认」的高风险动作，
             但 DO 过低禁止关增氧机这类硬性安全规则仍然拦截
         trigger_source: 指令来源，agent / manual / scheduled
+        trace_id: 决策追踪 ID，仅用于推送文案与日志串联
 
     Returns:
         dict: 执行结果，包含 action、status、reason、blocked_by（若被拦截）
@@ -167,7 +265,12 @@ def execute_with_check(
     if not safety_result.allowed:
         if safety_result.requires_approval and not human_confirmed:
             logger.warning(f"高风险动作进入待确认状态: {action} | pond={pond_id}")
-            _save_pending_command(pond_id, device_id, action, params, reason, alert_type)
+            _save_pending_command(
+                pond_id, device_id, action, params, reason, alert_type,
+                auxiliary_actions=decision.get("auxiliary_actions") or [],
+                follow_up=decision.get("follow_up") or "",
+                sensor_data=sensor_data, trace_id=trace_id,
+            )
             return {
                 "action": action,
                 "status": "pending_approval",
@@ -192,39 +295,49 @@ def execute_with_check(
     )
 
     need_effect_check = action in _EFFECT_TRACKED_ACTIONS
-    _insert_command(
+    _register_command_and_notify(
         pond_id=pond_id,
         device_id=device_id,
         action=action,
         params=params,
         reason=reason,
         alert_type=alert_type,
-        trigger_source=trigger_source,
-        status="executed",
+        ts_str=ts_str,
         result=_UNWIRED_RESULT,
         effect_tracked=need_effect_check,
         sensor_snapshot=sensor_data if need_effect_check else None,
-        ts_str=ts_str,
+        sensor_data=sensor_data,
+        auxiliary_actions=decision.get("auxiliary_actions") or [],
+        follow_up=decision.get("follow_up") or "",
+        trigger_source=trigger_source,
+        trace_id=trace_id,
     )
-
-    # 指令已实际执行，同步设备状态供前端设备面板展示
-    _sync_device_status(pond_id, action)
 
     return {"action": action, "status": "executed", "reason": reason}
 
 
 def check_effects_due() -> int:
-    """扫描到期的指令并执行效果检查（由 APScheduler 定时调用）
+    """扫描到期的指令并核对效果（由 APScheduler 定时调用）
+
+    与旧实现的差别：只有「数据不可用」才保留在待检队列（``effect_checked`` 保持 0），
+    其余情况一律结案。旧实现无条件置 1，导致设备刚好离线时这次核对被永久丢弃。
 
     Returns:
-        int: 本次完成检查的指令数量
+        int: 本次结案的指令数量
     """
-    cutoff = (datetime.now() - timedelta(minutes=settings.EFFECT_CHECK_MINUTES))
-    cutoff_str = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+    now = datetime.now()
+    cutoff_str = (now - timedelta(minutes=settings.EFFECT_CHECK_MINUTES)).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    # 超过这个时间仍拿不到数据就放弃重试，避免设备长期离线时反复扫描同一条
+    abandon_before = now - timedelta(
+        minutes=settings.EFFECT_CHECK_MINUTES * _EFFECT_RETRY_MULTIPLIER
+    )
 
     rows = execute_mysql(
         """
-        SELECT id, pond_id, device_id, command_type, sensor_snapshot, executed_at
+        SELECT id, pond_id, device_id, command_type, sensor_snapshot,
+               executed_at, trigger_alert_id
         FROM device_commands
         WHERE effect_checked = 0 AND status = 'executed' AND executed_at <= %s
         ORDER BY id ASC
@@ -234,42 +347,60 @@ def check_effects_due() -> int:
     )
 
     checked = 0
+    retried = 0
     for row in rows or []:
         try:
-            _check_single_effect(row)
+            status = _check_single_effect(row)
         except Exception as exc:
             logger.exception(f"效果检查异常: id={row.get('id')} | {exc}")
-        finally:
-            # 无论成功失败都标记已检查，避免同一条指令被反复扫描
-            execute_mysql(
-                "UPDATE device_commands SET effect_checked = 1 WHERE id = %s",
-                (row["id"],),
-            )
-            checked += 1
+            status = _EFFECT_SKIP
 
-    if checked:
-        logger.info(f"本轮完成 {checked} 条指令的效果检查")
+        executed_at = row.get("executed_at")
+        if not isinstance(executed_at, datetime):
+            executed_at = None
+
+        if status == _EFFECT_RETRY and executed_at and executed_at > abandon_before:
+            retried += 1
+            continue
+
+        execute_mysql(
+            "UPDATE device_commands SET effect_checked = 1 WHERE id = %s",
+            (row["id"],),
+        )
+        checked += 1
+
+    if checked or retried:
+        logger.info("本轮效果检查：结案 %d 条，待重试 %d 条", checked, retried)
     return checked
 
 
-def _check_single_effect(row: dict) -> None:
-    """对单条指令执行效果验证
+def _check_single_effect(row: dict) -> str:
+    """对单条指令执行效果核对，并把结论回写到 ``device_commands.effect_ok``
+
+    回写是关键：``effect_checked`` 只说明「检查做过」，模型需要 ``effect_ok``
+    才知道「上次这个动作到底有没有用」，否则会重复同一个无效动作。
 
     Args:
         row: device_commands 查询结果行
+
+    Returns:
+        str: ``ok`` / ``failed`` / ``retry`` / ``skip``（见模块级常量）
     """
     pond_id = row["pond_id"]
     device_id = row["device_id"]
     action = row["command_type"]
+    command_id = row.get("id")
 
     snapshot = row.get("sensor_snapshot")
     if not snapshot:
-        return
+        # 非跟踪动作或快照丢失：无法比对，结案但不写结论
+        logger.debug("效果检查：无执行前快照，跳过 id=%s", command_id)
+        return _EFFECT_SKIP
     try:
         sensor_data_before = json.loads(snapshot)
     except (TypeError, ValueError):
-        logger.warning(f"效果检查：执行前快照解析失败 id={row.get('id')}")
-        return
+        logger.warning("效果检查：执行前快照解析失败 id=%s", command_id)
+        return _EFFECT_SKIP
 
     sensor_data_after = _get_latest_sensors(pond_id, device_id)
     if not sensor_data_after:
@@ -277,19 +408,38 @@ def _check_single_effect(row: dict) -> None:
         # 按设备查不到时退回鱼塘维度，避免效果检查被静默跳过
         sensor_data_after = _get_latest_sensors(pond_id, "")
     if not sensor_data_after:
-        logger.warning(f"效果检查：无法获取最新传感器数据 pond={pond_id}")
-        return
+        # 设备离线 / 数据未到：不结案，交给调用方下一轮重试
+        logger.warning("效果检查：暂无法获取最新传感器数据 pond=%s", pond_id)
+        return _EFFECT_RETRY
 
     effect_ok = check_effect_tracking_rule(
         pond_id, device_id, action, sensor_data_before, sensor_data_after
     )
 
-    if not effect_ok:
-        logger.warning(
-            f"效果检查失败: {action} 执行后指标未改善 | pond={pond_id} | "
-            f"执行前={sensor_data_before} | 执行后={sensor_data_after}"
+    _mark_effect(command_id, effect_ok)
+
+    if effect_ok:
+        return _EFFECT_OK
+
+    logger.warning(
+        "效果检查失败: %s 执行后指标未改善 | pond=%s | 执行前=%s | 执行后=%s",
+        action, pond_id, sensor_data_before, sensor_data_after,
+    )
+    _escalate_alert(pond_id, device_id, action, sensor_data_before, sensor_data_after)
+    return _EFFECT_FAILED
+
+
+def _mark_effect(command_id, effect_ok: bool) -> None:
+    """把效果核对结论写回指令记录；写失败不影响后续告警与工单"""
+    if command_id is None:
+        return
+    try:
+        execute_mysql(
+            "UPDATE device_commands SET effect_ok = %s WHERE id = %s",
+            (1 if effect_ok else 0, command_id),
         )
-        _escalate_alert(pond_id, device_id, action, sensor_data_before, sensor_data_after)
+    except Exception as exc:
+        logger.warning("效果结论回写失败 id=%s: %s", command_id, exc)
 
 
 def _insert_command(pond_id: str, device_id: str, action: str, params: dict,
@@ -414,34 +564,12 @@ def _get_device_current_status(pond_id: str, action: str) -> str:
 def _get_latest_sensors(pond_id: str, device_id: str) -> Dict[str, float]:
     """获取最新传感器数据（用于安全校验与效果比对）
 
-    Args:
-        pond_id: 鱼塘ID
-        device_id: 设备ID。传空字符串时按鱼塘取任意设备的最新一条，
-                   用于人工控制场景（控制设备标识与采集设备ID不同源）
-
-    Returns:
-        dict: 所有传感器的最新值
+    device_id 传空字符串时按鱼塘取任意设备的最新一条，
+    用于人工控制场景（控制设备标识与采集设备ID不同源）。
     """
-    conditions = ["pond_id = %s"]
-    params = [pond_id]
-    if device_id:
-        conditions.append("device_id = %s")
-        params.append(device_id)
+    from app.services.sensor_query import latest_sensors
 
-    sql = f"""
-        SELECT temperature, ph_value, dissolved_oxygen, ammonia_nitrogen,
-               nitrite, ts_value, water_level
-        FROM fishery.sensor_data
-        WHERE {' AND '.join(conditions)}
-        ORDER BY ts DESC LIMIT 1
-    """
-    result = execute_sql(sql, tuple(params))
-    if result.get("code") == 0 and result.get("data") and len(result["data"]) > 0:
-        columns = ["temperature", "ph_value", "dissolved_oxygen", "ammonia_nitrogen",
-                   "nitrite", "ts_value", "water_level"]
-        row = result["data"][0]
-        return dict(zip(columns, row))
-    return {}
+    return latest_sensors(pond_id, device_id)
 
 
 def get_latest_sensors(pond_id: str, device_id: str = "") -> Dict[str, float]:
@@ -455,8 +583,12 @@ def get_latest_sensors(pond_id: str, device_id: str = "") -> Dict[str, float]:
 
 
 def _save_pending_command(pond_id: str, device_id: str, action: str,
-                          params: dict, reason: str, alert_type: str):
-    """保存待确认的指令
+                          params: dict, reason: str, alert_type: str,
+                          auxiliary_actions: Optional[list] = None,
+                          follow_up: str = "",
+                          sensor_data: Optional[Dict[str, float]] = None,
+                          trace_id: str = ""):
+    """保存待确认的指令，并推送「待人工确认」通知
 
     Args:
         pond_id: 鱼塘ID
@@ -465,6 +597,10 @@ def _save_pending_command(pond_id: str, device_id: str, action: str,
         params: 动作参数
         reason: 执行理由
         alert_type: 关联的告警类型
+        auxiliary_actions: 辅助操作建议（仅推送，不执行）
+        follow_up: 复测建议
+        sensor_data: 当前指标快照，用于推送文案
+        trace_id: 决策追踪 ID
     """
     ts_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
     _insert_command(
@@ -480,6 +616,16 @@ def _save_pending_command(pond_id: str, device_id: str, action: str,
         effect_tracked=False,
         sensor_snapshot=None,
         ts_str=ts_str,
+    )
+
+    notify_command(
+        pond_id=pond_id, device_id=device_id, action=action,
+        status="pending_approval", alert_type=alert_type,
+        params=params, reason=reason,
+        auxiliary_actions=auxiliary_actions or [],
+        follow_up=follow_up or "",
+        sensor=sensor_data, trigger_source="agent",
+        trace_id=trace_id, result="待人工确认",
     )
 
 

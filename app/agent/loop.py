@@ -11,12 +11,12 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from typing import Any
 
 from app.agent import audit
+from app.agent.context_budget import compact_alert_context
 from app.agent.guard import validate as guard_validate
 from app.agent.llm import assistant_message, get_backend, tool_message
 from app.agent.proposals import AgentRun, AgentState
@@ -28,14 +28,32 @@ logger = logging.getLogger(__name__)
 
 AGENT_SYSTEM_PROMPT = """你是智慧渔业系统的鱼塘自动管理员，负责在水质异常时分析并给出处置建议。
 
+## 上下文已包含全部实时数据
+系统已在用户消息中提供决策所需的全部信息，**你不需要也不能查询实时数据**：
+- `metrics`：7 项指标的当前值、多时间窗统计（min/max/avg/slope）与变化率
+  - `slope` 为负且绝对值大，表示指标在快速下降；正且绝对值大表示快速上升
+  - `trend_pct` 是各窗口首尾变化百分比
+- `devices`：增氧机/水泵/投饵机的运行状态与最近一次指令
+- `active_alerts`：当前仍在处理的告警
+- `recent_commands`：最近下发的指令及其效果是否已核对
+
+如果你看到的上下文缺少某个指标，说明该指标近期无采样，不要因此假设它正常。
+
 ## 工作方式
-1. 先用只读工具查询全局水质指标、历史趋势和设备状态；涉及溶解氧、氨氮、亚硝酸盐异常时，必须先调用 search_knowledge 检索处理方案再提议，信息不足可以换关键词重试。
-2. 分析完成后用 propose_action 提出处置动作。系统最多执行 2 个动作。
-3. 你不能直接控制设备。所有提议都会经过规则校验，不安全的动作会被拦截。
+1. 先读上下文，判断异常性质：突发还是缓降、单指标还是多指标耦合、设备是否已在运行。
+2. 若本次异常可能与之前重复（同一指标反复出现），调用 get_alert_history 确认上次处置与效果。
+3. 涉及溶解氧、氨氮、亚硝酸盐异常时，必须调用 search_knowledge 检索处理方案；
+   信息不足可换关键词重试，但**最多 2 次**，不要反复检索。
+4. 分析完成后调用 propose_action 提出处置动作。系统最多执行 2 个动作。
 
 ## 处置原则
-- 同一指标 30 分钟内重复出现相同告警时，不再重复相同动作，改为 alert_human。
+- 同一指标 30 分钟内重复出现相同告警且上次动作未改善指标时，不再重复相同动作，改为 alert_human。
+- **动作有效性优先于经验**：`recent_commands` / `get_alert_history` 里的 `effect_ok` 表示
+  该动作执行后的效果核对结论——`1` 有效、`0` 无效、`null` 未核对。
+  若同一动作在同一鱼塘 `effect_ok=0`，不要重复该动作，改为更换手段或 alert_human，
+  并在 reason 里说明「上次该动作未改善指标」。
 - 多个指标同时异常时按优先级处理：溶解氧 > 氨氮 > 亚硝酸盐 > pH > 水温。
+- 设备已在运行时不要重复下发启动指令，应评估参数是否足够。
 
 ## 可用动作
 start_aerator / stop_aerator / start_pump / stop_pump / start_feeder / stop_feeder / alert_human / no_action
@@ -49,15 +67,27 @@ start_aerator / stop_aerator / start_pump / stop_pump / start_feeder / stop_feed
 
 ## 输出
 通过 propose_action 工具给出动作，不需要输出 JSON 文本。
+
+同时填写 auxiliary_actions（辅助操作建议）与 follow_up（复测建议）：
+- 这些内容会随处置方案推送给运维人员手机端，必须具体可执行，不要写空话
+- 可包含换水比例、减料时长、增开设备、水质改良剂等操作
+- 涉及用药时必须写明「需人工确认」以及用量与休药期，系统不会自动执行用药
+- 无合适建议时留空，不要编造
 """
 
 
 def build_messages(context: dict) -> list[dict]:
+    """system prompt + 压缩后的上下文
+
+    上下文由 _build_context 预置全量指标摘要，体积可能超过字符预算，
+    交给 compact_alert_context 按信息密度逐级裁剪，避免撑爆 prompt
+    或硬截断成非法 JSON。
+    """
     return [
         {"role": "system", "content": AGENT_SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": "当前告警上下文：\n" + json.dumps(context, ensure_ascii=False, default=str),
+            "content": "当前告警上下文：\n" + compact_alert_context(context),
         },
     ]
 
@@ -119,7 +149,7 @@ def _staleness(alert: Any, action: str, sensors: dict | None) -> tuple[str, str]
     return None
 
 
-def _execute(alert: Any, context: dict, body: dict) -> dict:
+def _execute(alert: Any, context: dict, body: dict, trace_id: str = "") -> dict:
     """所有动作的唯一出口：只能走 execute_with_check，不能走 execute()
 
     执行前必须用实时数据重判一次：循环可能已运行数十秒，context 中的
@@ -146,9 +176,13 @@ def _execute(alert: Any, context: dict, body: dict) -> dict:
             "action": action,
             "params": body.get("params", {}),
             "reason": body.get("reason", ""),
+            # 辅助操作只用于推送与审计，执行器不会执行它们
+            "auxiliary_actions": body.get("auxiliary_actions") or [],
+            "follow_up": body.get("follow_up") or "",
         },
         alert_type=getattr(alert, "alert_type", ""),
         sensor_data=realtime,
+        trace_id=trace_id,
     )
 
 
@@ -161,6 +195,12 @@ def _fallback(alert: Any, context: dict, run: AgentRun, state: AgentState,
     run.fallback_reason = reason
     run.error = error
 
+    logger.warning(
+        "[Agent] fallback trace=%s reason=%s termination=%s steps=%d err=%s",
+        run.trace_id, reason, state.termination_reason or "-",
+        state.steps, (error or "-")[:200],
+    )
+
     try:
         decision = fallback_decision(_alert_context(alert, context))
         body = decision.get("decision", {})
@@ -171,7 +211,7 @@ def _fallback(alert: Any, context: dict, run: AgentRun, state: AgentState,
                 "source": "fallback",
             }
             if execute:
-                result = _execute(alert, context, body)
+                result = _execute(alert, context, body, run.trace_id)
                 record["status"] = result.get("status")
             else:
                 record["status"] = "dry_run"
@@ -193,42 +233,98 @@ def run_agent(alert: Any, context: dict, *, execute: bool = True) -> AgentRun:
         execute: 是否把 Guard 通过的动作送执行器。默认 True 是唯一的生产路径；
             传 False 为灰度验证（离线回放），完整跑循环与 Guard 校验，
             只把「若执行会做什么」写进 final_actions，outcome 标为 dry_run。
+            当前仅 ``scripts/replay_agent.py`` 与契约测试使用 False。
     """
     run = AgentRun.new("react", alert)
     state = AgentState(alert=alert, context=context)
     state.messages = build_messages(context)
+    state.trace_id = run.trace_id
     deadline = time.monotonic() + settings.AGENT_TIMEOUT_SECONDS
+    llm_ms_total = 0
+    tool_ms_total = 0
 
     try:
         backend = get_backend()
-        logger.info("[Agent] 开始决策 trace=%s backend=%s alert=%s",
-                    run.trace_id, backend.name, run.alert_type)
+        logger.info(
+            "[Agent] start trace=%s backend=%s model=%s alert=%s max_steps=%s timeout=%ss",
+            run.trace_id, backend.name, getattr(backend, "model", "-"),
+            run.alert_type, settings.AGENT_MAX_STEPS, settings.AGENT_TIMEOUT_SECONDS,
+        )
 
         while state.steps < settings.AGENT_MAX_STEPS and time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                state.termination_reason = "timeout"
                 break
             # 把剩余预算交给 LLM 后端，单次调用不得拖过 AGENT_TIMEOUT_SECONDS
             resp = backend.invoke(state.messages, tools=TOOL_SPECS,
-                                  timeout=remaining)
+                                  timeout=remaining, max_tokens=1200,
+                                  trace_id=run.trace_id)
             state.steps += 1
+            llm_ms_total += resp.elapsed_ms
             # invoke 返回的 input_tokens 是「含完整历史的本轮输入」，逐轮累加
             # 会把历史重复计算多次；取峰值才反映真实上下文占用
             state.input_tokens = max(state.input_tokens, resp.input_tokens)
             state.output_tokens += resp.output_tokens
 
-            if state.input_tokens + state.output_tokens > settings.AGENT_MAX_TOKENS:
-                logger.warning("[Agent] token 预算耗尽 trace=%s", run.trace_id)
-                break
+            logger.info(
+                "[Agent] round trace=%s step=%d/%d llm_ms=%d in=%d out=%d "
+                "finish=%s calls=%s",
+                run.trace_id, state.steps, settings.AGENT_MAX_STEPS,
+                resp.elapsed_ms, resp.input_tokens, resp.output_tokens,
+                resp.finish_reason or "-",
+                ",".join(c.name for c in resp.tool_calls) or "-",
+            )
+            # 思考内容默认不落日志（60 条历史全量输出会几小时刷满 10MB 文件），
+            # 排查时用 LOG_AGENT_CONTENT=true 打开
+            if settings.LOG_AGENT_CONTENT:
+                if resp.reasoning_content:
+                    logger.info("[Agent] reasoning trace=%s %r",
+                                run.trace_id, resp.reasoning_content)
+                if resp.content:
+                    logger.info("[Agent] content trace=%s %r",
+                                run.trace_id, resp.content)
+
             if not resp.tool_calls:
+                # 模型自己收手：已提议 = 正常完成，未提议 = 空转结束（会走规则兜底）
+                state.termination_reason = (
+                    "proposed" if state.proposals else "no_tool_calls"
+                )
                 break
 
             state.messages.append(assistant_message(resp))
             for call in resp.tool_calls:
+                tool_started = time.monotonic()
                 result = execute_tool(call.name, call.args, state)
+                tool_ms_total += int((time.monotonic() - tool_started) * 1000)
                 state.messages.append(tool_message(call, result))
 
+            # 预算检查放在工具处理之后：propose_action 先落进 state.proposals。
+            # 否则模型刚返回的合法提议会因为「上下文超预算」被直接丢掉，
+            # 决策链路永远只能走规则兜底。
+            if state.input_tokens + state.output_tokens > settings.AGENT_MAX_TOKENS:
+                state.termination_reason = "token_budget"
+                logger.warning(
+                    "[Agent] token 预算耗尽 trace=%s in_peak=%d out_sum=%d budget=%d",
+                    run.trace_id, state.input_tokens, state.output_tokens,
+                    settings.AGENT_MAX_TOKENS,
+                )
+                break
+
+        # while 条件不再成立时不会进循环体，这里兜底区分「轮数用尽」与「时间用尽」
+        if not state.termination_reason:
+            state.termination_reason = (
+                "steps_exhausted"
+                if state.steps >= settings.AGENT_MAX_STEPS else "timeout"
+            )
+
         proposals = guard_validate(state.proposals, context)
+        logger.info(
+            "[Agent] loop_end trace=%s steps=%d reason=%s llm_ms=%d tool_ms=%d "
+            "proposals=%d passed=%d",
+            run.trace_id, state.steps, state.termination_reason,
+            llm_ms_total, tool_ms_total, len(state.proposals), len(proposals),
+        )
         run.proposals = [p.model_dump() for p in state.proposals]
         run.rag_queries = state.rag_queries
 
@@ -251,7 +347,7 @@ def run_agent(alert: Any, context: dict, *, execute: bool = True) -> AgentRun:
         for proposal in proposals[:settings.AGENT_MAX_ACTIONS]:
             body = proposal.model_dump()
             try:
-                result = _execute(alert, context, body)
+                result = _execute(alert, context, body, run.trace_id)
             except Exception as exc:
                 logger.exception("[Agent] 执行器异常 trace=%s: %s", run.trace_id, exc)
                 return _fallback(alert, context, run, state, "executor_error",
@@ -279,4 +375,12 @@ def run_agent(alert: Any, context: dict, *, execute: bool = True) -> AgentRun:
                          str(exc), execute=execute)
     finally:
         run.finish(state)
+        logger.info(
+            "[Agent] done trace=%s outcome=%s steps=%d reason=%s "
+            "in_peak=%d out_sum=%d total_ms=%d actions=%d",
+            run.trace_id, run.outcome, run.steps,
+            run.termination_reason or "-",
+            run.prompt_tokens, run.completion_tokens, run.latency_ms,
+            len(run.final_actions),
+        )
         audit.write(run)

@@ -1,6 +1,8 @@
 fastapi
 uvicorn
 pymysql
+# MySQL 8 默认 caching_sha2_password，PyMySQL 需要它才能完成认证
+cryptography>=42.0.0
 dbutils>=3.0.0
 pyjwt>=2.8.0
 apscheduler

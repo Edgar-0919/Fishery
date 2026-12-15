@@ -25,6 +25,8 @@ class RuleResult:
     params: dict = None
     reason: str = ""
     bypass_llm: bool = False  # 是否绕过 LLM 直接执行
+    alert_value: Optional[float] = None      # 触发规则的实测值（用于人工工单）
+    threshold_value: Optional[float] = None  # 被突破的阈值
 
 
 @dataclass
@@ -87,7 +89,9 @@ def check_emergency_rules(pond_id: str, device_id: str, sensor_data: Dict[str, f
             action="alert_human",
             params={"priority": "critical"},
             reason=f"pH 值严重异常({ph:.2f}，安全范围 {limits['ph_value_min']}~{limits['ph_value_max']})，需人工紧急处理",
-            bypass_llm=True
+            bypass_llm=True,
+            alert_value=ph,
+            threshold_value=limits["ph_value_min"] if ph < limits["ph_value_min"] else limits["ph_value_max"],
         )
 
     if ammonia > limits["ammonia_nitrogen_max"]:
@@ -105,7 +109,9 @@ def check_emergency_rules(pond_id: str, device_id: str, sensor_data: Dict[str, f
             action="alert_human",
             params={"priority": "critical"},
             reason=f"水位过低({water_level:.2f}m < {limits['water_level_min']}m)，需人工紧急处理",
-            bypass_llm=True
+            bypass_llm=True,
+            alert_value=water_level,
+            threshold_value=limits["water_level_min"],
         )
 
     return None

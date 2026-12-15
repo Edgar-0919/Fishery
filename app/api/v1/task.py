@@ -47,33 +47,36 @@ def get_manual_tasks(
         return {"success": False, "data": [], "message": str(e)}
 
 
-@router.post("/{task_id}/resolve")
-def resolve_manual_task(task_id: int, req: ResolveTaskRequest):
+def _update_task_status(task_id: int, req: ResolveTaskRequest, *,
+                        status: str, where: str, message: str) -> dict:
+    """更新工单状态；where 只能由本模块常量传入，不接受外部输入"""
     try:
-        sql = """
+        sql = f"""
             UPDATE manual_tasks
-            SET status = 'resolved', handler = %s, remark = %s
-            WHERE id = %s AND status != 'resolved'
+            SET status = %s, handler = %s, remark = %s
+            WHERE id = %s AND {where}
         """
-        execute_mysql(sql, (req.handler, req.remark, task_id))
-        logger.info(f"工单已解决: id={task_id} handler={req.handler}")
-        return {"success": True, "message": f"工单 {task_id} 已标记为已处理"}
+        execute_mysql(sql, (status, req.handler, req.remark, task_id))
+        logger.info(f"工单状态更新: id={task_id} status={status} handler={req.handler}")
+        return {"success": True, "message": f"工单 {task_id} {message}"}
     except Exception as e:
         logger.exception(f"处理工单失败: {e}")
         return {"success": False, "message": str(e)}
+
+
+@router.post("/{task_id}/resolve")
+def resolve_manual_task(task_id: int, req: ResolveTaskRequest):
+    return _update_task_status(
+        task_id, req,
+        status="resolved", where="status != 'resolved'",
+        message="已标记为已处理",
+    )
 
 
 @router.post("/{task_id}/process")
 def process_manual_task(task_id: int, req: ResolveTaskRequest):
-    try:
-        sql = """
-            UPDATE manual_tasks
-            SET status = 'processing', handler = %s, remark = %s
-            WHERE id = %s AND status = 'pending'
-        """
-        execute_mysql(sql, (req.handler, req.remark, task_id))
-        logger.info(f"工单转为处理中: id={task_id} handler={req.handler}")
-        return {"success": True, "message": f"工单 {task_id} 已标记为处理中"}
-    except Exception as e:
-        logger.exception(f"处理工单失败: {e}")
-        return {"success": False, "message": str(e)}
+    return _update_task_status(
+        task_id, req,
+        status="processing", where="status = 'pending'",
+        message="已标记为处理中",
+    )

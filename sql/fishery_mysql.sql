@@ -5,6 +5,13 @@ CREATE DATABASE IF NOT EXISTS fishery
 
 USE fishery;
 
+-- 显式指定会话字符集：
+-- mysql 容器执行 initdb 脚本时，客户端字符集取决于默认值而非文件编码，
+-- 一旦不是 utf8mb4，脚本里的中文字面量会被按 latin1 解释后二次编码
+-- （典型现象：设备名 "增氧机1号" 存成 "æ¢å¢æº1å·"）。
+-- 这一句与文件编码解耦，保证新建库的中文正确。
+SET NAMES utf8mb4;
+
 -- ----------------------------------------------------------------
 -- 用户表
 -- 用途：登录鉴权，密码以 pbkdf2_sha256 哈希存储，不保存明文
@@ -142,6 +149,7 @@ CREATE TABLE IF NOT EXISTS device_commands (
     executed_at DATETIME COMMENT '执行时间',
     result VARCHAR(500) COMMENT '执行结果描述',
     effect_checked TINYINT(1) DEFAULT 0 COMMENT '是否已完成效果检查：0未检查/1已检查',
+    effect_ok TINYINT(1) DEFAULT NULL COMMENT '效果核对结果：1达标/0未达标/NULL未核对',
     sensor_snapshot TEXT COMMENT '执行前的传感器快照 JSON，用于效果比对',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     INDEX idx_device_commands_pond_ts (pond_id, ts),
@@ -168,6 +176,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     latency_ms INT DEFAULT 0 COMMENT '总耗时（毫秒）',
     outcome VARCHAR(30) DEFAULT 'pending' COMMENT '结果：executed/blocked/fallback/stale/superseded/error/dry_run（skipped 为历史值；stale=指标已恢复未执行，superseded=已跌破紧急线由紧急规则接管）',
     fallback_reason VARCHAR(255) COMMENT '降级原因',
+    termination_reason VARCHAR(30) COMMENT '循环终止原因：proposed/no_tool_calls/steps_exhausted/timeout/token_budget',
     proposals JSON COMMENT 'Guard 前的原始动作提议',
     rag_queries JSON COMMENT '检索 query 与召回来源',
     final_actions JSON COMMENT '实际送执行器的动作',
