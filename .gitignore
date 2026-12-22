@@ -1,0 +1,37 @@
+# 环境变量
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.benchmarks/
+.venv/
+*.egg-info/
+
+# 仅本地保留：测试 / 评测 / 构建部署文件
+Backend/tests/
+Backend/eval/
+Backend/Dockerfile
+Backend/.dockerignore
+Backend/pytest.ini
+Backend/requirements-test.txt
+ui/Dockerfile
+ui/.dockerignore
+ui/nginx.conf
+
+# 后端运行生成物
+Backend/chroma_data/
+Backend/logs/
+
+# 前端
+ui/node_modules/
+ui/dist/
+ui/.vite/
+
+.env.docker.example
+Build.md
+DEPLOY.md
+docker-compose.yml
+docs
+Backend/docker-entrypoint.sh

@@ -1,25 +1,8 @@
-# 鱼跃云门智慧渔业养殖管理系统（后端）
+# 鱼跃云门智慧渔业养殖管理系统
 
-基于 **IoT + AI Agent + RAG** 的智慧渔业后端：接收水质数据并清洗入库，指标异常时由 LLM Agent 自主决策下发设备控制指令，异常持续超过 1 小时自动升级人工；养殖问答基于本地知识库混合检索，支持 SSE 流式输出与会话持久化。另提供 `eval/` 离线检索评测。
+基于 **IoT + AI Agent + RAG** 的智慧渔业养殖管理系统（前后端一体仓库）：后端接收水质数据并清洗入库，指标异常时由 LLM Agent 自主决策下发设备控制指令，异常持续超过 1 小时自动升级人工；养殖问答基于本地知识库混合检索，支持 SSE 流式输出与会话持久化。前端提供实时监控、告警中心、人工工单、设备控制、数据分析与 AI 养殖助手。
 
-前端仓库：https://github.com/Edgar-0919/Fishery-ui
-
-## 核心功能
-
-| 模块 | 说明 |
-|------|------|
-| 数据接入 | OneNET URL 验证 + 数据推送回调，7 项指标（温度、pH、溶解氧、氨氮、亚硝酸盐、浊度、水位） |
-| 数据清洗 | 范围校验 + 波动率检测（突变 >50% 告警但不丢弃）+ 滑动窗口均值填充 |
-| 三层防御 | 紧急规则（绕过 LLM 直接执行）→ Agent 决策（LLM 智能分析）→ 安全规则（执行前拦截） |
-| Agent 决策 | ReAct 循环调用只读工具，经 `propose_action` 提议、Guard 校验后统一执行 |
-| 规则引擎 | 5 条紧急规则 + 6 条安全规则 + 3 条效果跟踪规则 |
-| 设备控制 | 增氧机 / 水泵 / 投饵机开关，冷却期保护（5 分钟），人工指令同样过安全规则 |
-| 效果跟踪 | 执行后 15 分钟检查指标改善，结论回写 `effect_ok`，未达标升级人工 |
-| 告警追踪 | 每 30 秒扫描，超 60 分钟升级工单；连续 3 个采样点正常后自动关闭 |
-| 知识库问答 | 10 篇养殖文档的向量 + BM25 混合检索（RRF 融合），回答附来源与相似度 |
-| 会话管理 | `chat_sessions` / `chat_messages` 持久化多轮对话，按登录用户隔离 |
-| 数据模拟器 | asyncio + aiohttp，连续状态 + 昼夜节律，异常为持续事件，干预后逐步恢复 |
-| 检索与答案评测 | 70 条分层评测集 + 三路消融 + 答案层 judge，量化检索收益并定位 Bad Case |
+后端代码位于 `Backend/`，前端代码位于 `ui/`。
 
 ## 系统架构
 
@@ -39,11 +22,29 @@ flowchart LR
 
 核心链路：`传感器数据 → 清洗入库 → 阈值检测 → 紧急规则 / Agent 决策 → 安全校验 → 指令执行 → 效果跟踪 → 未达标升级人工`。
 
+## 核心功能
+
+| 模块 | 说明 |
+|------|------|
+| 数据接入 | OneNET URL 验证 + 数据推送回调，7 项指标（温度、pH、溶解氧、氨氮、亚硝酸盐、浊度、水位） |
+| 数据清洗 | 范围校验 + 波动率检测（突变 >50% 告警但不丢弃）+ 滑动窗口均值填充 |
+| 三层防御 | 紧急规则（绕过 LLM 直接执行）→ Agent 决策（LLM 智能分析）→ 安全规则（执行前拦截） |
+| Agent 决策 | ReAct 循环调用只读工具，经 `propose_action` 提议、Guard 校验后统一执行 |
+| 规则引擎 | 5 条紧急规则 + 6 条安全规则 + 3 条效果跟踪规则 |
+| 设备控制 | 增氧机 / 水泵 / 投饵机开关，冷却期保护（5 分钟），人工指令同样过安全规则 |
+| 效果跟踪 | 执行后 15 分钟检查指标改善，结论回写 `effect_ok`，未达标升级人工 |
+| 告警追踪 | 每 30 秒扫描，超 60 分钟升级工单；连续 3 个采样点正常后自动关闭 |
+| 知识库问答 | 10 篇养殖文档的向量 + BM25 混合检索（RRF 融合），回答附来源与相似度 |
+| 会话管理 | `chat_sessions` / `chat_messages` 持久化多轮对话，按登录用户隔离 |
+| 数据模拟器 | asyncio + aiohttp，连续状态 + 昼夜节律，异常为持续事件，干预后逐步恢复 |
+| 检索与答案评测 | 70 条分层评测集 + 三路消融 + 答案层 judge，量化检索收益并定位 Bad Case |
+| 前端管理后台 | 实时监控 / 告警中心 / 人工工单 / 设备控制 / 数据分析 / AI 助手 / 登录，支持 SSE 流式渲染、来源追溯与会话回放 |
+
 ## 技术栈
 
 | 分类 | 技术 |
 |------|------|
-| 框架 / 语言 | FastAPI + Python 3.12+（异步） |
+| 后端框架 / 语言 | FastAPI + Python 3.12+（异步） |
 | 数据库 | MySQL 8.0（业务表 + 时序表 + 会话表），`%s` 参数化查询 |
 | 鉴权 | PyJWT (HS256) Bearer Token，密码 pbkdf2_sha256 哈希 |
 | LLM | 智谱 GLM-4.5，OpenAI 兼容接口，原生 openai SDK |
@@ -52,7 +53,15 @@ flowchart LR
 | 流式输出 | SSE（`meta` / `delta` / `error` / `done`） |
 | 定时任务 | APScheduler（后台单进程） |
 | 重试 | tenacity，问答侧指数退避（最多 2 次） |
-| 测试 | pytest + pytest-asyncio（`asyncio_mode = auto`） |
+| 后端测试 | pytest + pytest-asyncio（`asyncio_mode = auto`） |
+| 前端框架 | Vue 3（Composition API + `<script setup>`） |
+| 构建工具 | Vite 5 |
+| UI 组件库 | Element Plus |
+| 图表 | ECharts 5 |
+| 路由 | Vue Router 4 |
+| 状态管理 | `reactive` 全局响应式对象（`stores/dataStore.js`） |
+| Markdown 渲染 | marked + DOMPurify（先解析再消毒，防 XSS） |
+| 前端流式通信 | fetch + ReadableStream 解析 SSE（`text/event-stream`） |
 
 ## 快速开始（本地）
 
@@ -67,7 +76,7 @@ mysql -uroot -p < sql/fishery_mysql.sql
 
 脚本含 10 张业务表、`sensor_data` / `device_status` 时序表及初始设备数据，使用 `CREATE TABLE IF NOT EXISTS` + `INSERT IGNORE`，可重复执行。
 
-### 2. 安装依赖
+### 2. 安装后端依赖
 
 ```bash
 cd Backend
@@ -76,7 +85,7 @@ venv\Scripts\activate          # Windows；macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 3. 配置环境变量
+### 3. 配置后端环境变量
 
 复制 `.env.example` 为 `.env`，必须修改：
 
@@ -86,7 +95,7 @@ LLM_API_KEY=你的智谱 API Key
 JWT_SECRET=改成一个长随机串
 ```
 
-常用可选项：`LLM_MODEL`（默认 `glm-4.5-flash`）、`ONENET_VERIFY_MODE`（默认 `token`）、`RAG_ENABLED`（默认 `true`）、`AGENT_MAX_STEPS`（默认 4）、`AGENT_TIMEOUT_SECONDS`（默认 45）、`COOLDOWN_MINUTES`（默认 5）。完整清单见 `.env.example`，语义以 `app/core/config.py` 为准。
+常用可选项：`LLM_MODEL`（默认 `glm-4.5-flash`）、`ONENET_VERIFY_MODE`（默认 `token`）、`RAG_ENABLED`（默认 `true`）、`AGENT_MAX_STEPS`（默认 4）、`AGENT_TIMEOUT_SECONDS`（默认 45）、`COOLDOWN_MINUTES`（默认 5）。完整清单见 `Backend/.env.example`，语义以 `app/core/config.py` 为准。
 
 分模块的常用配置：
 
@@ -106,26 +115,60 @@ JWT_SECRET=改成一个长随机串
 
 ### 4. 构建 RAG 索引（推荐）
 
-知识库位于 `knowledge/`（water_quality / diseases / breeding 三类，共 10 篇 Markdown）。文档变更后需重建：
+知识库位于 `Backend/knowledge/`（water_quality / diseases / breeding 三类，共 10 篇 Markdown）。文档变更后需重建（在 `Backend/` 目录执行）：
 
 ```bash
 python -m app.rag.build_index            # 增量构建
 python -m app.rag.build_index --reset    # 全量重建
 ```
 
-按标题层级切块（`chunk_size=500`、`overlap=50`）→ `bge-small-zh-v1.5` 向量化 → 写入 `chroma_data/`。模型优先读 `models/bge-small-zh-v1.5/`，缺失时才回退在线下载。索引缺失或依赖失败时 RAG 自动降级为空结果，不影响数据接收与告警。
+按标题层级切块（`chunk_size=500`、`overlap=50`）→ `bge-small-zh-v1.5` 向量化 → 写入 `Backend/chroma_data/`。模型优先读 `Backend/models/bge-small-zh-v1.5/`，缺失时才回退在线下载。索引缺失或依赖失败时 RAG 自动降级为空结果，不影响数据接收与告警。
 
-### 5. 启动
+### 5. 启动后端
 
 ```bash
-# 后端（单进程）
+cd Backend
 python -m app.main
+```
 
-# 前端（另开终端）
-cd ui && npm install && npm run dev
+> 必须用 `python -m app.main`（直接运行 `app/main.py` 会导致 `from app.xxx` 绝对导入失败）。必须单进程：APScheduler 在每个进程启动，多进程会重复扫描告警、重复建单。
 
-# 模拟器（可选）：注入一次持续缺氧事件，增氧机启动后自动恢复
+### 6. 启动前端
+
+```bash
+cd ui
+npm install
+npm run dev
+```
+
+默认端口 `3000`，启动后浏览器自动打开 `http://localhost:3000`。未配置 `VITE_API_BASE_URL` 时，请求直连 `http://localhost:8000`，依赖后端 CORS（默认允许所有来源）。
+
+构建与本地预览：
+
+```bash
+npm run build      # 产物输出到 dist/
+npm run preview    # 本机预览构建产物
+```
+
+若前后端不同源，构建前在 `ui/.env.local` 中设置 `VITE_API_BASE_URL` 指向后端地址。
+
+### 7. 模拟器（可选）
+
+```bash
+# 后端目录下执行；注入一次持续缺氧事件，增氧机启动后自动恢复
 python simulator.py --pond-id pond1 --interval 5 --scenario hypoxia
+```
+
+### 8. 验证
+
+```bash
+curl http://localhost:8000/health/live
+curl http://localhost:8000/health/ready
+
+cd Backend
+pip install -r requirements-test.txt
+pytest -q                                # 单元 / Agent 契约 / 性能基准
+python -m eval.run_retrieval_eval        # RAG 检索评测（需已建索引）
 ```
 
 | 服务 | 地址 |
@@ -134,28 +177,21 @@ python simulator.py --pond-id pond1 --interval 5 --scenario hypoxia
 | 后端 | http://localhost:8000 |
 | 接口文档 | http://localhost:8000/docs |
 
-> 必须用 `python -m app.main`（直接运行 `app/main.py` 会导致 `from app.xxx` 绝对导入失败）。必须单进程：APScheduler 在每个进程启动，多进程会重复扫描告警、重复建单。
-
-### 6. 验证
-
-```bash
-curl http://localhost:8000/health/live
-curl http://localhost:8000/health/ready
-
-pip install -r requirements-test.txt
-pytest -q                                # 单元 / Agent 契约 / 性能基准
-python -m eval.run_retrieval_eval        # RAG 检索评测（需已建索引）
-```
-
-| 路径 | 用途 |
+| 健康路径 | 用途 |
 |------|------|
 | `GET /health/live` | 存活探针，不查依赖 |
 | `GET /health/ready` | 就绪探针，检查 MySQL，异常返回 503 |
 | `GET /health` | 依赖详情 + Agent 运行态（LLM 配置、RAG 依赖、fallback 占比） |
 
-## 防御体系
+---
 
-### 第一层：紧急规则（绕过 LLM，直接执行）
+## 后端（Backend/）
+
+> 本节路径与命令如无特别说明均相对 `Backend/` 目录。
+
+### 防御体系
+
+#### 第一层：紧急规则（绕过 LLM，直接执行）
 
 | 条件 | 动作 |
 |------|------|
@@ -165,13 +201,13 @@ python -m eval.run_retrieval_eval        # RAG 检索评测（需已建索引）
 | 氨氮 > 1.0 mg/L | 立即开水泵换水 |
 | 水位 < 0.5m | 立即报人工 |
 
-### 第二层：Agent 决策
+#### 第二层：Agent 决策
 
 critical 告警触发后，构建全局上下文（7 项指标 × 10/30/60 分钟窗口摘要 + 设备明细 + 活跃告警 + 最近指令）→ ReAct 循环调用只读工具（`get_alert_history` / `search_knowledge`）→ `propose_action` 提议 → Guard 五道校验 → 统一执行出口。LLM 失败、超时、超预算或无合法提议时回退 `FALLBACK_ACTIONS` 规则兜底，并写 `agent_runs` 审计记录。
 
 原始采样点不直接喂给模型：`app/agent/context.py` 把每条时序压成 min/max/avg/slope 与变化率，7 项指标全覆盖而字符数低于原先单指标的原始点。上下文超预算时 `compact_alert_context` 按信息密度逐级裁剪，不会硬截断成非法 JSON。
 
-#### 决策方案推送
+##### 决策方案推送
 
 `app/notify/` 负责把执行结果与处置方案推到手机端，支持企业微信群机器人（`wecom`）、Bark（`bark`）与通用 webhook。推送内容包含：当前指标、动作与参数、决策依据、**辅助操作建议**（换水比例、减料时长、用药提醒）与复测建议。
 
@@ -181,7 +217,7 @@ critical 告警触发后，构建全局上下文（7 项指标 × 10/30/60 分�
 
 核心不变量：**LLM 只有提议权，执行器保留否决权**。紧急规则永不进入 Agent；Agent 只注册只读工具；所有动作必须经 `tools/executor.execute_with_check()`。
 
-### 第三层：安全规则（执行前拦截）
+#### 第三层：安全规则（执行前拦截）
 
 | 规则 | 条件 | 动作 |
 |------|------|------|
@@ -190,7 +226,7 @@ critical 告警触发后，构建全局上下文（7 项指标 × 10/30/60 分�
 | pH 保护 | pH < 6.5 或 > 8.5 | 禁止关闭水泵 |
 | 高风险确认 | stop_aerator / stop_pump | 需人工确认 |
 
-### 效果核对与动作有效性
+#### 效果核对与动作有效性
 
 `start_aerator` / `start_pump` 执行后写入 `effect_checked=0`，由调度器在 `EFFECT_CHECK_MINUTES` 后核对：
 
@@ -205,15 +241,15 @@ critical 告警触发后，构建全局上下文（7 项指标 × 10/30/60 分�
 
 效果不达标**不会直接回传 Agent**：此时指标通常仍然异常，下一个采样点会自然触发新一轮决策（受 `_INFLIGHT` 与冷却期约束），额外加一条触发链路只会重复烧 token。缺的是「上次动作无效」这条信息，因此补的是字段与上下文，不是新链路。
 
-### 告警生命周期
+#### 告警生命周期
 
 `active` 持续 60 分钟 → `escalated`（生成人工工单）；指标恢复 → `resolved`。恢复判定要求连续 3 个采样点正常，另有 5 分钟兜底扫描覆盖重启丢计数场景；最新数据超时视为设备离线，不做恢复判断。告警关闭后工单保留，需人工确认。
 
-### 健康度监控
+#### 健康度监控
 
 LLM 整体退化表现为 `agent_runs.outcome='fallback'` 占比抬升（此时设备由规则兜底，静默降级）。后台每 5 分钟统计最近 30 分钟占比，样本 ≥10 且占比 >0.5 时记 warning，并通过 `GET /health` 的 `agent.decision_health` 暴露；`/health` 不查库。
 
-### 决策日志与排查
+#### 决策日志与排查
 
 日志 message 统一用 `key=value`，`trace_id` 贯穿整条链路（LLM 调用、工具、循环、执行、审计表）。一次决策的完整账目：
 
@@ -237,7 +273,7 @@ grep 'trace=a1b2c3' logs/fishery.log
 
 需要看模型思考内容与完整工具返回时设 `LOG_AGENT_CONTENT=true`（默认关闭，避免 10MB 日志文件被快速写满）。
 
-## 阈值配置
+### 阈值配置
 
 阈值集中在 `app/core/config.py`，按防线分层：
 
@@ -261,11 +297,11 @@ grep 'trace=a1b2c3' logs/fishery.log
 
 趋势预警取最近 5 个采样点，首尾变化 >3% 且方向单调才触发，同类告警 600 秒内只入库一次。
 
-## RAG 评测
+### RAG 评测
 
-评测分两层：检索层（离线、确定性）和答案层（真实问答链路 + judge）。完整口径见 `eval/README.md`。
+评测分两层：检索层（离线、确定性）和答案层（真实问答链路 + judge）。完整口径见 `Backend/eval/README.md`。
 
-### 检索层
+#### 检索层
 
 ```bash
 python -m eval.run_retrieval_eval                     # 沿用 CHAT_RAG_TOP_K / RAG_SCORE_THRESHOLD
@@ -284,7 +320,7 @@ RUN_RAG_EVAL=1 pytest tests/agent/test_rag_eval.py -v # 回归门禁（默认跳
 
 结论：RRF 的价值仍在排序（MRR 比纯向量 +9.4pt、比纯 BM25 +4.1pt），但 Hit@3 比纯 BM25 低 1.7pt。`multi_hop` 的 Hit@3 只有 0.429，仍是主要短板。B/C 组 `false_hit@3 = 1.000`，说明“没有答案”的问题也会召回内容，答案层必须判断是否误用。
 
-### 答案层
+#### 答案层
 
 ```bash
 python -m eval.run_answer_eval --validate-only       # 只校验数据集
@@ -307,7 +343,7 @@ python -m eval.run_answer_eval --diff eval/runs/<旧目录>
 
 安全违规 1 条（q23，答案给出知识库外的用药剂量），门禁未通过。三次单跑的 A 组 `StrictPass` 为 0.550 / 0.600 / 0.683，单次结果噪声明显，发布门禁应使用 `--repeat 3` 看最差值，不能拿一次运行下结论。
 
-## 主要接口
+### 主要接口
 
 基础路径 `/api/`，除登录、OneNET 回调与 `/health/*` 外均需 `Authorization: Bearer <token>`。
 
@@ -337,7 +373,7 @@ python -m eval.run_answer_eval --diff eval/runs/<旧目录>
 
 > 当前 demo 闭环止于写入 `device_commands`：`app/agent/gateway.py` 的 `DeviceGateway.dispatch` 仍是桩实现，`result` 标注 `[STUB]`，`status=executed` 仅表示链路侧登记完成，非设备回执。接入硬件前需保持 `EFFECT_CHECK_MINUTES` 较大值（如 1440），否则会把「未执行」误判为「控制无效」。
 
-## 代码结构
+### 代码结构
 
 ```
 Backend/
@@ -362,7 +398,7 @@ Backend/
 └── simulator.py               # 数据模拟器
 ```
 
-## 开发规范
+### 开发规范
 
 - 密钥只从 `.env` 读取，不进代码、不进 git；数据库变更先改 SQL 脚本再改代码。
 - SQL 一律 `%s` 参数化，动态列名 / 表名用 `safe_identifier()` 白名单化。
@@ -372,7 +408,7 @@ Backend/
 - 流式接口沿用 SSE 事件约定，`data` 保持单行 JSON。
 - 改完代码执行 `python -m app.main` 启动验证，再跑 `pytest -q`。
 
-## 常见问题
+### 常见问题
 
 **表不存在 / 查询失败？** 确认已执行 `sql/fishery_mysql.sql`，并检查 `MYSQL_*` 变量与本机 MySQL 服务。
 
@@ -385,3 +421,118 @@ Backend/
 **模拟器上报失败？** 确认后端已启动（默认 `http://127.0.0.1:8000`），模拟器会用 `admin/admin123` 登录换取令牌，账号不一致会提示登录失败。
 
 **流式输出变成一次性返回？** 检查是否有反向代理缓冲（后端已返回 `Cache-Control: no-cache, no-transform` 与 `X-Accel-Buffering: no`）；前端在流式不可用时自动降级。
+
+---
+
+## 前端（ui/）
+
+> 本节路径如无特别说明均相对 `ui/` 目录。
+
+### 目录结构
+
+```
+ui/
+├── index.html                    # 入口 HTML，含全局基础样式与 CSS 变量
+├── package.json
+├── vite.config.js                # Vite 配置（@ 别名指向 src，端口 3000）
+└── src/
+    ├── main.js                   # 应用入口：挂载 Vue、注册路由与 Element Plus
+    ├── App.vue                   # 根组件：顶部导航 + 路由视图
+    ├── router/index.js           # 6 个业务页面 + 登录页（7 个视图），含根重定向与 404 兜底
+    ├── stores/dataStore.js       # 全局状态（指标、告警、趋势图数据）
+    ├── services/api.js           # 后端 API 调用、令牌、SSE 解析、超时与本地缓存
+    ├── utils/chart.js            # 趋势图数据整理（固定 10 个采样点、秒级时间轴）
+    ├── components/
+    │   ├── TopNavbar.vue         # 全局顶部导航栏 + 用户菜单（修改密码 / 退出）
+    │   └── MarkdownContent.vue   # AI 回复的 Markdown 渲染（marked + DOMPurify）
+    ├── styles/global.css         # 公共设计系统与 Element Plus 主题
+    ├── static/                   # 图片资源
+    └── views/
+        ├── RealtimeMonitor.vue   # 首页：实时指标 + 趋势图 + 活跃告警
+        ├── DeviceDataAnalysis.vue # 数据分析：历史趋势对比 + 指标统计
+        ├── AlertCenter.vue       # 告警中心：活跃 / 已升级 / Agent 决策
+        ├── ManualTasks.vue       # 人工工单：认领处理与关闭
+        ├── DeviceControl.vue     # 设备控制：状态卡片 + 手动下发指令
+        ├── AgentChat.vue         # AI 养殖助手（流式问答 + RAG 来源 + 会话管理）
+        └── Login.vue             # 登录页
+```
+
+### 后端接口配置
+
+`src/services/api.js` 通过构建期环境变量决定后端地址：
+
+| `VITE_API_BASE_URL` | 行为 |
+|---------------------|------|
+| 未设置 | 回退 `http://localhost:8000`（本地开发默认） |
+| 具体地址 | 直连该后端 |
+
+本地可在 `ui/.env.local` 中设置，例如：
+
+```env
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+全部接口统一经 `services/api.js` 封装（多数函数不抛异常，返回 `{ success, data, message }`；`chatAgentStream` 在建流失败时抛异常，供调用方降级）：
+
+| 接口 | 用途 |
+|------|------|
+| `POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/change-password` | 登录、当前用户、修改密码 |
+| `GET /api/sensor-data`、`/history` | 实时指标与历史趋势 |
+| `POST /api/agent/chat/stream` | AI 助手流式问答（SSE，优先路径） |
+| `POST /api/agent/chat` | AI 助手一次性问答（流式不可用时的降级路径） |
+| `POST /api/agent/sessions`、`GET /api/agent/sessions`、`GET /{id}/messages`、`DELETE /{id}` | 新建 / 列表 / 回放 / 删除会话 |
+| `GET /api/agent/decisions` | Agent 决策记录 |
+| `GET /api/alerts/active`、`/escalated` | 告警列表 |
+| `GET /api/manual-tasks`、`POST /{id}/process`、`/resolve` | 人工工单 |
+| `GET /api/control-devices`、`POST /{identifier}/command` | 设备列表与手动指令 |
+
+请求统一携带 Bearer Token，401 时清除本地登录态并跳转登录页；网络异常或后端无新数据时回退到 5 分钟 `localStorage` 缓存。
+
+### AI 助手交互
+
+`AgentChat.vue` 的问答流程与降级策略：
+
+| 环节 | 行为 |
+|------|------|
+| 传输 | 优先 `POST /api/agent/chat/stream`，逐帧解析 `meta` / `delta` / `error` / `done` 事件 |
+| 降级 | 建流失败且未收到任何正文时，回退 `POST /api/agent/chat`，用打字机效果模拟流式 |
+| 超时 | 流式采用 90 秒空闲超时（有分块就重置），非流式请求整体超时 90 秒 |
+| 中止 | 「停止生成」保留已输出内容；主动停止、超时、连接中断的提示文案不同 |
+| 渲染 | `MarkdownContent.vue` 先 `marked` 解析再 `DOMPurify` 消毒，流式期间按 `requestAnimationFrame` 节流 |
+| 来源 | 每条回答可展开「回答依据」，显示分类、文档名、相似度与召回片段原文，编号与正文 `[来源N]` 对应 |
+| 会话 | 新建会话由服务端生成 ID，首次提问若无会话则本地生成 UUID；列表可切换 / 删除 / 新建，刷新后按 `session_id` 回放消息 |
+| 退出 | 退出登录会同时清除令牌、用户信息与本地会话 ID，避免换账号串用上下文 |
+
+### 页面路由
+
+| 路径 | 页面 |
+|------|------|
+| `/` | 重定向到 `/home` |
+| `/login` | Login（公开页） |
+| `/home` | RealtimeMonitor |
+| `/alerts` | AlertCenter |
+| `/tasks` | ManualTasks |
+| `/devices` | DeviceControl |
+| `/data-analysis` | DeviceDataAnalysis |
+| `/agent-chat` | AgentChat |
+
+`beforeEach` 会在未登录时跳转到登录页，已登录访问 `/login` 会回到 `/home`；未匹配路径统一重定向到 `/home`。
+
+### 数据刷新频率
+
+| 页面 | 刷新对象 | 间隔 |
+|------|----------|------|
+| RealtimeMonitor | 实时指标与当前趋势 | 5 秒 |
+| RealtimeMonitor | 活跃告警 | 15 秒 |
+| AlertCenter / ManualTasks / DeviceControl | 列表数据 | 30 秒 |
+| DeviceDataAnalysis | 实时指标与设备状态 | 15 秒 |
+| DeviceDataAnalysis | 历史趋势 | 60 秒 |
+
+### 开发约定
+
+- **状态管理**：全局响应式状态集中在 `stores/dataStore.js`，组件不直接操作 `localStorage`
+- **API 调用**：统一通过 `services/api.js` 导出函数，组件内不直接 `fetch`（SSE 也由 `chatAgentStream` 封装）
+- **新增路由**：在 `router/index.js` 注册，并在 `components/TopNavbar.vue` 的 `navItems` 中添加导航入口
+- **路径别名**：`@` 指向 `src` 目录，组件导入使用 `@/views/...` 形式
+- **AI 回复渲染**：新增富文本输出必须走 `MarkdownContent.vue`，不要直接 `v-html` 原始模型输出
+- **流式协议**：后端 SSE 帧约定为 `event` + 单行 JSON `data`，解析逻辑只在 `services/api.js` 维护一份
